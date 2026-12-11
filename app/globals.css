@@ -221,5 +221,30 @@ section.block { padding: 90px 0; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 .nav .btn { white-space: nowrap; }
 @media (max-width: 480px) { .logo-text { font-size: 16px; } .nav .btn.sm { padding: 8px 14px; font-size: 14px; } .nav-inner { padding-left: 12px; } }
-@media (max-width: 380px) { .logo-text { display: none; } }
+@media (max-width: 440px) { .logo-text { display: none; } }
 .logo { white-space: nowrap; }
+
+/* review / edit detected apps */
+.review { padding: 26px; }
+.review-total { display: flex; gap: 30px; flex-wrap: wrap; }
+.review-total label { display: grid; gap: 8px; }
+.hm { display: flex; align-items: center; gap: 6px; }
+.hm input, .app-name {
+  font: inherit; font-weight: 700; font-size: 18px; border: 2.5px solid var(--ink); border-radius: 12px; padding: 10px 12px; background: var(--paper);
+  width: 64px; text-align: center; outline: none; transition: box-shadow .12s;
+}
+.hm input:focus, .app-name:focus { box-shadow: 3px 3px 0 var(--ink); background: #fff; }
+.hm b { font-family: var(--font-mono); font-size: 14px; }
+.app-name { width: 100%; text-align: left; }
+.review-rows { display: grid; gap: 10px; }
+.review-row { display: grid; grid-template-columns: 30px minmax(0,1fr) auto 36px; grid-template-areas: 'rank name time x'; align-items: center; gap: 10px 12px; }
+.review-row .rank { grid-area: rank; } .review-row .name-wrap { grid-area: name; min-width: 0; } .review-row .hm { grid-area: time; } .review-row .x { grid-area: x; }
+.review-row .rank { width: 30px; height: 30px; border-radius: 9px; border: 2.5px solid var(--ink); background: var(--lime); display: grid; place-items: center; font-weight: 800; font-family: var(--font-display); flex: none; }
+.review-row .x { width: 36px; height: 36px; border-radius: 50%; border: 2.5px solid var(--ink); font-size: 22px; line-height: 1; background: #fff; flex: none; }
+.review-row .x:hover { background: var(--pink); color: #fff; }
+.suggest { margin-top: 4px; font-size: 13px; font-weight: 700; text-decoration: underline wavy var(--violet); }
+@media (max-width: 560px) { .review-row { grid-template-columns: 30px minmax(0,1fr) 36px; grid-template-areas: 'rank name x' '. time time'; padding-bottom: 10px; border-bottom: 2px dashed #1113; } }
+.stat-strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 12px; }
+.stat { padding: 16px; text-align: left; }
+.stat b { display: block; font-family: var(--font-display); font-size: 32px; letter-spacing: -.04em; line-height: 1; }
+.stat span { font-size: 13px; font-weight: 600; }

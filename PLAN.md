@@ -32,13 +32,13 @@ Screenshot → roast (10s) → score card → share to IG story / WhatsApp / X �
 | Native share sheet with image file (mobile), copy-link fallback | ✅ |
 | Paywall + Razorpay checkout (INR/USD auto-detected) + server-side signature verify | ✅ |
 | Full Psychological Autopsy (archetype, 5 sections, triggers→fixes, 7-day plan) | ✅ |
+| Personal roast engine: 430+ lines, 17 data-triggered observations (dominant app %, study-vs-scroll, pickup gaps, social stacks, gaming, dating, food…), per-app stats (reels/day, km scrolled, hours/year) | ✅ |
+| "Did we get it right?" edit screen: fix/add/remove apps, total, pickups; typo → app suggestions; manual entry when OCR fails | ✅ |
 | Local demo mode (`DEMO=1`: payment skipped, mock autopsy without API key) | ✅ |
 | Privacy/Terms pages, security headers, input validation in Worker | ✅ |
 
 ## F. v1.1 (week 2–3)
 - **Turn on KV** for one-time payment use (free tier).
-- **Edit detected apps** screen when OCR misreads something.
-- More roast lines per category (biggest lever on quality now that it's not AI).
 - **Analytics** (PostHog/Plausible): upload → roast → share → paid funnel.
 - **Story-format card 1080×1920** + "Compare with friend" card (2 scores side by side).
 - **Leaderboard by college/city** (opt-in) — massive for India campus virality.

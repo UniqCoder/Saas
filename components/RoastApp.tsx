@@ -8,8 +8,9 @@ import { buildRoast, encodeShare, fromShare, toShare, type Roast } from "@/lib/r
 import { renderCard } from "@/lib/card";
 import { scoreColor, scoreLabel } from "@/lib/rank";
 import { ScoreDial } from "./ScoreDial";
+import { ReviewApps } from "./ReviewApps";
 
-type Phase = "pick" | "loading" | "result";
+type Phase = "pick" | "loading" | "review" | "result";
 type RazorpayResp = { razorpay_order_id: string; razorpay_payment_id: string; razorpay_signature: string };
 declare global {
   interface Window {
@@ -45,6 +46,7 @@ export function RoastApp() {
   const [over, setOver] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [parsed, setParsed] = useState<Parsed | null>(null);
+  const [draft, setDraft] = useState<{ p: Parsed; failed: boolean } | null>(null);
   const [seed, setSeed] = useState(1);
   const [progress, setProgress] = useState(0);
   const [msg, setMsg] = useState(0);
@@ -119,12 +121,9 @@ export function RoastApp() {
       const text = await readScreenshot(file, setProgress);
       const p = parseScreenTime(text);
       if (location.search.includes("debug")) console.log("OCR_TEXT", JSON.stringify(text), "PARSED", JSON.stringify(p));
-      if (p.totalMinutes < 1 || (p.apps.length === 0 && p.totalMinutes < 5))
-        throw new Error("Couldn't find screen time in that image 🤨 Upload the screen that lists your apps with hours (light mode works best).");
-      setParsed(p);
-      setSeed((Math.random() * 2 ** 31) >>> 0);
-      setAutopsy(null);
-      setPhase("result");
+      const failed = p.totalMinutes < 1 || (p.apps.length === 0 && p.totalMinutes < 5);
+      setDraft({ p, failed });
+      setPhase("review");
       window.scrollTo({ top: 0, behavior: "smooth" });
     } catch (e) {
       setErr((e as Error).message || "Couldn't read that screenshot. Try again.");
@@ -207,6 +206,14 @@ export function RoastApp() {
     }
   }
 
+  function confirmApps(p: Parsed) {
+    setParsed(p);
+    setSeed((Math.random() * 2 ** 31) >>> 0);
+    setAutopsy(null);
+    setPhase("result");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
   function reset() {
     setPhase("pick");
     setFile(null);
@@ -281,6 +288,10 @@ export function RoastApp() {
       </div>
     );
 
+  /* ---------------- REVIEW ---------------- */
+  if (phase === "review" && draft)
+    return <ReviewApps key={JSON.stringify(draft.p)} initial={draft.p} failed={draft.failed} onConfirm={confirmApps} onReupload={reset} />;
+
   /* ---------------- RESULT ---------------- */
   if (!roast) return null;
   return (
@@ -293,6 +304,7 @@ export function RoastApp() {
           </button>
         ))}
         <button className="chip" onClick={() => setSeed((x) => (x * 1103515245 + 12345) >>> 0)} style={{ background: "var(--lime)" }}>🎲 Re-roast</button>
+        <button className="chip" onClick={() => { if (parsed) { setDraft({ p: parsed, failed: false }); setPhase("review"); } }}>✏️ Fix apps</button>
       </div>
       <div className="result-grid">
         <aside className="card score-card" style={{ background: scoreColor(roast.score) }}>
@@ -312,6 +324,15 @@ export function RoastApp() {
 
         <div style={{ display: "grid", gap: 18 }}>
           <div className="card headline-card"><span className="eyebrow" style={{ color: "var(--lime)" }}>The verdict</span><br /><br /><q>{roast.headline}</q></div>
+
+          <div className="stat-strip">
+            {roast.stats.map((st, i) => (
+              <div key={st.label} className="card stat" style={{ background: ["var(--lime)", "var(--yellow)", "var(--sky)", "#fff", "var(--orange)"][i % 5] }}>
+                <b>{st.value}</b>
+                <span>{st.label}</span>
+              </div>
+            ))}
+          </div>
 
           {roast.roasts.map((l, i) => (
             <div key={`${seed}-${vibe}-${i}`} className="card roast-line" style={{ animationDelay: `${0.12 * i}s` }}>
