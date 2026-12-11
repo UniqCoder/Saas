@@ -2,6 +2,7 @@
 import type { Parsed } from "./parse";
 import type { Share } from "./roastEngine";
 import type { Vibe } from "./schema";
+import { API } from "./api";
 
 export type AiRoast = { headline: string; tier: string; roasts: string[]; callout: string; challenge: string; teaser: string };
 export type AiResult = { roast: AiRoast; sig: string | null };
@@ -12,7 +13,7 @@ export async function fetchAiRoast(p: Parsed, vibe: Vibe, score: number, avoid: 
   const t = setTimeout(() => ctl.abort(), 15_000);
   try {
     const { x: _x, ...plain } = share;
-    const r = await fetch("/api/roast", {
+    const r = await fetch(`${API}/api/roast`, {
       method: "POST",
       signal: ctl.signal,
       headers: { "Content-Type": "application/json" },
@@ -47,7 +48,7 @@ export async function verifyShare(share: Share): Promise<boolean> {
   const [h, t, g] = share.x;
   const { x: _x, ...plain } = share;
   try {
-    const r = await fetch("/api/verify", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ share: plain, h, t, g }) });
+    const r = await fetch(`${API}/api/verify`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ share: plain, h, t, g }) });
     return Boolean((await r.json())?.ok);
   } catch {
     return false;

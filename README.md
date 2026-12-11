@@ -29,7 +29,20 @@ npm run preview                # full app incl. Worker (http://localhost:8787)
 ```
 Debug OCR: open `/roast?debug` and check the browser console for the raw text + parsed result.
 
-## Deploy (free)
+## Deploy: Render (API) + Vercel (website)
+**1. Backend on Render**
+1. render.com → New → **Blueprint** → pick this repo + branch. It reads `render.yaml`.
+2. Fill the prompted env vars: `ANTHROPIC_API_KEY` (empty = AI off, template roasts), `ALLOWED_ORIGINS` (your Vercel URL, set after step 2; e.g. `https://roast-my-screen-time.vercel.app`), Razorpay keys when ready. `APP_SECRET` is generated for you.
+3. Check `https://<your-api>.onrender.com/api/health` → `{"ok":true,...}`.
+
+**2. Website on Vercel**
+1. vercel.com → Add New → Project → import this repo + branch. Framework: Next.js (auto, `vercel.json`).
+2. Env var: `NEXT_PUBLIC_API_URL = https://<your-api>.onrender.com` (no trailing slash). Deploy.
+3. Copy the Vercel URL into Render's `ALLOWED_ORIGINS` → Render redeploys. Done.
+
+Notes: Render free sleeps after 15 min idle; the site pings `/api/health` when the roast page opens to wake it, and roasts fall back to templates if it's still asleep. Upgrade to Render "starter" for always-on. Rate limit + payment replay guard are in memory (1 instance). Local split test: `npm run dev:api` + `NEXT_PUBLIC_API_URL=http://localhost:10000 npm run dev`.
+
+## Deploy alternative: Cloudflare (one service, free)
 ```bash
 npx wrangler login
 npx wrangler secret put ANTHROPIC_API_KEY      # roasts (Haiku) + paid autopsies (Opus)

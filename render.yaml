@@ -1,0 +1,29 @@
+# Render Blueprint: API only (the website is on Vercel).
+# Dashboard → New → Blueprint → pick this repo/branch. Fill the prompted secrets.
+services:
+  - type: web
+    name: roast-my-screen-time-api
+    runtime: node
+    plan: free            # sleeps after 15 min idle; first request wakes it (~30-50s). "starter" = always on.
+    region: singapore     # closest to India
+    buildCommand: npm ci && npm run build:server
+    startCommand: npm start
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: ROAST_MODEL
+        value: claude-haiku-5-5
+      - key: AUTOPSY_MODEL
+        value: claude-opus-5-5
+      - key: APP_SECRET
+        generateValue: true
+      - key: ALLOWED_ORIGINS   # your Vercel URL(s), comma-separated, e.g. https://roast-my-screen-time.vercel.app
+        sync: false
+      - key: ANTHROPIC_API_KEY # leave empty = AI off, free template roasts only
+        sync: false
+      - key: RAZORPAY_KEY_ID
+        sync: false
+      - key: RAZORPAY_KEY_SECRET
+        sync: false

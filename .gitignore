@@ -9,3 +9,4 @@ next-env.d.ts
 public/ocr
 .dev.vars
 .wrangler
+dist

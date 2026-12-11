@@ -6,7 +6,7 @@ const display = Bricolage_Grotesque({ subsets: ["latin"], weight: ["600", "800"]
 const body = Space_Grotesk({ subsets: ["latin"], weight: ["400", "500", "600", "700"], variable: "--font-body" });
 const mono = JetBrains_Mono({ subsets: ["latin"], weight: ["500", "700"], variable: "--font-mono" });
 
-const site = process.env.NEXT_PUBLIC_SITE_URL || "https://roastmyscreentime.pages.dev";
+const site = process.env.NEXT_PUBLIC_SITE_URL || (process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : "https://roastmyscreentime.pages.dev");
 
 export const metadata: Metadata = {
   metadataBase: new URL(site),

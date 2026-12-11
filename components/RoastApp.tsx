@@ -6,6 +6,7 @@ import { preloadOcr, readScreenshot } from "@/lib/ocr";
 import { parseScreenTime, type Parsed } from "@/lib/parse";
 import { buildRoast, encodeShare, fromShare, toShare, type Roast, type Share } from "@/lib/roastEngine";
 import { fetchAiRoast, type AiResult } from "@/lib/aiRoast";
+import { API } from "@/lib/api";
 import { renderCard } from "@/lib/card";
 import { scoreColor, scoreLabel } from "@/lib/rank";
 import { ScoreDial } from "./ScoreDial";
@@ -103,6 +104,8 @@ export function RoastApp() {
 
   useEffect(() => {
     preloadOcr();
+    // wake a sleeping backend (Render free tier) while the user picks a screenshot
+    if (API) fetch(`${API}/api/health`).catch(() => {});
     try {
       if (!Intl.DateTimeFormat().resolvedOptions().timeZone.startsWith("Asia/Kolkata") && !navigator.language.endsWith("IN"))
         setCurrency("USD");
@@ -190,7 +193,7 @@ export function RoastApp() {
       notifications: parsed.notifications,
       apps: parsed.apps.map((a) => ({ name: a.name, minutes: a.minutes })),
     };
-    const r = await fetch("/api/autopsy", {
+    const r = await fetch(`${API}/api/autopsy`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ vibe, data, payment }),
@@ -205,7 +208,7 @@ export function RoastApp() {
     setPaying(true);
     setErr(null);
     try {
-      const r = await fetch("/api/checkout", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ currency }) });
+      const r = await fetch(`${API}/api/checkout`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ currency }) });
       const o = await r.json().catch(() => ({ error: "Payments unavailable right now" }));
       if (!r.ok) throw new Error(o.error || "Checkout failed");
       if (o.demo) {
