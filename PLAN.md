@@ -51,9 +51,11 @@ Screenshot → roast (10s) → score card → share to IG story / WhatsApp / X �
 
 ## H. Tech stack (zero fixed cost)
 - Next.js 15 static export + TypeScript, plain CSS design system.
-- **Free tier runs 100% in the browser**: tesseract.js OCR (self-hosted), rule-based parser, hand-written roast engine, canvas share card. No server, no AI call, no database.
-- **Share links** carry the data in the URL hash (minutes + known app IDs + seed) → card rebuilt on the fly. No free text in links, so nobody can put offensive text on your domain.
-- **Cloudflare Worker** (free plan) serves the static site and 2 endpoints: `/api/checkout`, `/api/autopsy`. Claude (`@anthropic-ai/sdk`, structured outputs, refusal fallback) is called only after Razorpay signature verification.
+- **Screenshot stays in the browser**: tesseract.js OCR (self-hosted), rule-based parser, local score, canvas share card. No database.
+- **Free roast text: Claude Haiku 5.5** via `/api/roast` (effort low, structured output, cached system prompt). Gets only app names + minutes + score + an "avoid" list of jokes the user already saw, so re-roasts never repeat. Template engine (430+ lines) is the instant fallback.
+- **Hook-engineered prompt** (`worker/roastPrompt.ts`): specific-or-dead numbers, "how did it know" recognition lines, screenshot-first headline, escalation to a twist, a "Send this to…" callout (share), a next-week dare with score to beat (retention), and an autopsy teaser built from a real tension in the data (conversion).
+- **Share links** carry the data in the URL hash (minutes + known app IDs + seed + AI headline/tier with an HMAC signature). `/api/verify` checks the signature; forged text falls back to the template headline, so nobody can put their own words on your domain.
+- **Cloudflare Worker** (free plan) serves the static site and 4 endpoints: `/api/roast`, `/api/verify`, `/api/checkout`, `/api/autopsy`. Claude (`@anthropic-ai/sdk`, structured outputs, refusal fallback) is called only after Razorpay signature verification.
 - Optional Cloudflare KV (free tier) for one-time payment use.
 
 ## I. Design system
@@ -68,12 +70,11 @@ Cream paper `#FFF6E9`, ink `#111`, hot pink, acid lime, ultraviolet, tangerine, 
 | Creator pack | ₹499 (later) | bulk roasts for streamers, watermark-free cards |
 
 ## K. Unit economics
-- Free roast: **₹0**, at any scale. 1 user or 1 million users costs the same: nothing.
+- Free roast: Claude Haiku 5.5 ($0.10 / $0.50 per M tokens), ~2k cached system + ~300 input + ~600 output ≈ **$0.0007 (~₹0.06)** per roast (estimate, measure after launch). 1M roasts ≈ ₹60k. Hard cap = Claude Console monthly spend limit; above it, templates take over at ₹0.
 - Hosting: **₹0** (Cloudflare free: static assets unmetered; Worker 100k requests/day, only paid flows hit it).
 - Autopsy: Claude Opus 5.5 ($4 / $20 per M tokens), text-only input ~1k + ~4–6k output ≈ **$0.10 (~₹9)**.
 - ₹49 sale − Razorpay ~2.4% − ₹9 AI ≈ **₹38 margin** (minus GST once registered).
-- Fixed monthly cost: **₹0**. Only optional cost: custom domain ~₹800/yr.
-- Upgrade path if free roasts ever need AI quality: per-user daily cap + cheaper model. Not needed for launch.
+- Fixed monthly cost: **₹0**. Variable: roasts only, capped by you. Break-even: ~1 autopsy sale per 600 roasts pays every roast.
 
 ## L. Go-to-market (first 30 days)
 1. **Day 0–3**: deploy, seed 30 roasts from friends, collect best roast cards.
@@ -90,7 +91,7 @@ North star: **cards shared / roast**. Track: upload rate, roast success %, share
 | Risk | Mitigation |
 |---|---|
 | Spike-and-die virality | Weekly Roast Club, group roasts, leaderboards; launch new "seasons" (exam season, New Year detox) |
-| AI cost explosion | gone: free tier has no AI; AI only runs on paid orders |
+| AI cost explosion | Console spend limit (hard cap) + 20/min per-IP rate limit + same-origin check; template fallback keeps the site up when capped |
 | Offensive output / brand risk | hand-written roast library (habits only), share links carry no free text, autopsy prompt rules + refusal fallback |
 | Privacy (screenshots can show names/notifications) | screenshot never leaves the device; autopsy gets only app names + minutes |
 | Payment replay | Razorpay signature verify + KV one-time use |

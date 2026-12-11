@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { renderCard } from "@/lib/card";
 import { scoreLabel } from "@/lib/rank";
 import { buildRoast, decodeShare, fromShare, type Roast } from "@/lib/roastEngine";
+import { verifyShare } from "@/lib/aiRoast";
 
 export function SharedRoast() {
   const [roast, setRoast] = useState<Roast | null>(null);
@@ -14,11 +15,23 @@ export function SharedRoast() {
     const sh = decodeShare(location.hash.slice(1));
     const f = sh && fromShare(sh);
     if (!f) return setBad(true);
-    const r = buildRoast(f.parsed, f.vibe, f.seed);
-    setRoast(r);
+    const base = buildRoast(f.parsed, f.vibe, f.seed);
+    const x = sh.x;
+    const signed = Array.isArray(x) && x.length === 3 && x.every((v) => typeof v === "string") && x[0].length <= 200 && x[1].length <= 60;
     let url = "";
-    renderCard(r, location.host).then((b) => setImg((url = URL.createObjectURL(b))));
-    return () => URL.revokeObjectURL(url);
+    let live = true;
+    // AI headline is shown only if our Worker signed it; otherwise the template headline from the numbers
+    (signed ? verifyShare(sh) : Promise.resolve(false)).then(async (ok) => {
+      const r = ok && x ? { ...base, headline: x[0], tier: x[1] } : base;
+      if (!live) return;
+      setRoast(r);
+      const b = await renderCard(r, location.host);
+      if (live) setImg((url = URL.createObjectURL(b)));
+    });
+    return () => {
+      live = false;
+      if (url) URL.revokeObjectURL(url);
+    };
   }, []);
 
   if (bad)

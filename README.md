@@ -3,24 +3,28 @@
 Upload your iPhone/Android screen-time screenshot → get roasted → Brain Rot Score + shareable card.
 Free roast, paid **Full Psychological Autopsy** (₹49 / $1.99). Full product plan: [PLAN.md](./PLAN.md).
 
-## Zero-cost architecture
+## Near-zero-cost architecture
 | Piece | Where it runs | Cost |
 |---|---|---|
 | Website | Static files on Cloudflare (Workers static assets) | ₹0, unlimited traffic |
 | Reading the screenshot (OCR) | **User's own phone/browser** (tesseract.js, self-hosted in `/public/ocr`) | ₹0 |
-| Free roast + score | User's browser (`lib/roastEngine.ts`, hand-written roast library) | ₹0 |
+| Score + stats | User's browser (`lib/roastEngine.ts`) | ₹0 |
+| Free roast text | Worker → **Claude Haiku 5.5** (`worker/roastPrompt.ts`), numbers only, never the image | ~₹0.06 / roast (estimate) |
+| Roast fallback | User's browser: 430+ hand-written lines, used instantly if the AI fails or is off | ₹0 |
 | Share card PNG | User's browser (canvas) | ₹0 |
-| Share links `/r#…` | Data lives in the link itself (numbers + known app IDs only) | ₹0, no database |
+| Share links `/r#…` | Data lives in the link itself (numbers + app IDs + AI headline signed with `APP_SECRET`) | ₹0, no database |
 | Paid autopsy | Cloudflare Worker → Claude, **only after a verified payment** | ~₹10, paid from the ₹49 |
 | Payments | Razorpay | no monthly fee, ~2% per sale |
 
-Nothing runs or bills when nobody pays. The screenshot never leaves the user's device; the autopsy sends only app names + minutes.
+The screenshot never leaves the user's device; Claude only gets app names + minutes.
+
+**Cost control:** set a monthly spend limit in the Claude Console (Settings → Limits). That is the hard cap: when it's hit, the API errors and every roast silently falls back to the template engine, so the site never breaks. Rough math: 10k roasts/day ≈ ₹600/day. Without `ANTHROPIC_API_KEY` the whole app runs at ₹0 on templates. Per-IP rate limit (20/min) is in `wrangler.toml`.
 
 ## Run locally
 ```bash
 npm install                    # also copies OCR assets into public/ocr
 npm run dev                    # UI only (http://localhost:3000) — autopsy needs the Worker
-cp .dev.vars.example .dev.vars # DEMO=1 → payment skipped, mock autopsy without API key
+cp .dev.vars.example .dev.vars # DEMO=1 → payment skipped, mock roast + autopsy without API key
 npm run preview                # full app incl. Worker (http://localhost:8787)
 ```
 Debug OCR: open `/roast?debug` and check the browser console for the raw text + parsed result.
@@ -28,7 +32,8 @@ Debug OCR: open `/roast?debug` and check the browser console for the raw text + 
 ## Deploy (free)
 ```bash
 npx wrangler login
-npx wrangler secret put ANTHROPIC_API_KEY      # only used for paid autopsies
+npx wrangler secret put ANTHROPIC_API_KEY      # roasts (Haiku) + paid autopsies (Opus)
+npx wrangler secret put APP_SECRET             # any long random string; signs share-link headlines
 npx wrangler secret put RAZORPAY_KEY_ID
 npx wrangler secret put RAZORPAY_KEY_SECRET
 npm run deploy                                  # → https://roast-my-screen-time.<you>.workers.dev

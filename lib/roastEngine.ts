@@ -1,4 +1,4 @@
-// Zero-cost roast generator: no AI call. Builds a personal roast from the user's real numbers.
+// Local roast engine: score, stats and the instant fallback roast when the AI (Claude Haiku) is off or fails.
 // Deterministic per (data, vibe, seed) so share links rebuild exactly the same score/tier/headline.
 import type { Cat } from "./apps";
 import { byId } from "./apps";
@@ -218,8 +218,10 @@ export function buildRoast(p: Parsed, vibe: Vibe, seed: number): Roast {
   };
 }
 
-/* ---------------- share payload (no free text → can't be abused) ---------------- */
-export type Share = { m: number; v: Vibe; s: number; p: number | null; a: [number, number][] };
+/* ---------------- share payload ----------------
+   Numbers only, plus an optional AI headline/tier that the Worker signed (x = [headline, tier, sig]).
+   The share page shows x only after /api/verify says the signature is ours, so links can't carry forged text. */
+export type Share = { m: number; v: Vibe; s: number; p: number | null; a: [number, number][]; x?: [string, string, string] };
 
 export function toShare(p: Parsed, vibe: Vibe, seed: number): Share {
   const c = canonical(p);
@@ -238,11 +240,14 @@ export function fromShare(sh: Share): { parsed: Parsed; vibe: Vibe; seed: number
   return { parsed: { totalMinutes: Math.round(sh.m), apps, pickups: pk, notifications: null, weekly: false }, vibe: sh.v, seed: Number(sh.s) >>> 0 };
 }
 
-export const encodeShare = (s: Share) => btoa(JSON.stringify(s)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+/** base64url over UTF-8 (AI headlines can contain emoji / Hinglish punctuation) */
+const b64 = (str: string) => btoa(String.fromCharCode(...new TextEncoder().encode(str)));
+const unb64 = (b: string) => new TextDecoder().decode(Uint8Array.from(atob(b), (c) => c.charCodeAt(0)));
+export const encodeShare = (s: Share) => b64(JSON.stringify(s)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 export function decodeShare(str: string): Share | null {
   try {
     const b = str.replace(/-/g, "+").replace(/_/g, "/");
-    return JSON.parse(atob(b + "===".slice((b.length + 3) % 4)));
+    return JSON.parse(unb64(b + "===".slice((b.length + 3) % 4)));
   } catch {
     return null;
   }

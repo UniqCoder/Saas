@@ -1,13 +1,20 @@
-// Cloudflare Worker: serves the static site (free, unmetered) and runs ONLY the paid endpoints.
-// Free roasts never touch this file. Claude is called only after a verified payment.
+// Cloudflare Worker: serves the static site (free, unmetered) and runs the API:
+//   /api/roast   free roast written by Claude Haiku (cheap; client falls back to templates on any error)
+//   /api/verify  checks a share link's signed AI headline
+//   /api/checkout, /api/autopsy  paid Psychological Autopsy
+// The screenshot never reaches this file: only app names + minutes do.
 import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
+import { ROAST_SYSTEM, VOICE_HINT } from "./roastPrompt";
 
 export interface Env {
   ASSETS: Fetcher;
   ANTHROPIC_API_KEY?: string;
   AUTOPSY_MODEL?: string;
+  ROAST_MODEL?: string;
+  APP_SECRET?: string; // signs AI headlines inside share links
+  ROAST_LIMIT?: RateLimit; // optional Workers rate-limit binding
   RAZORPAY_KEY_ID?: string;
   RAZORPAY_KEY_SECRET?: string;
   DEMO?: string; // "1" in local dev only: skips payment, mock autopsy if no API key
@@ -47,15 +54,143 @@ async function checkout(req: Request, env: Env) {
   return json({ orderId: o.id, amount: o.amount, currency: o.currency, keyId: env.RAZORPAY_KEY_ID });
 }
 
+/* ---------------- shared input ---------------- */
+const Vibe = z.enum(["savage", "desi", "therapist", "unhinged"]);
+const Data = z.object({
+  total_minutes: z.number().int().min(1).max(1440),
+  pickups: z.number().int().min(0).max(3000).nullable(),
+  notifications: z.number().int().min(0).max(10000).nullable(),
+  apps: z.array(z.object({ name: z.string().max(40), minutes: z.number().int().min(0).max(1440) })).max(10),
+});
+type DataT = z.infer<typeof Data>;
+// OCR/user-typed names: keep letters, digits and a little punctuation only
+const cleanData = (d: DataT): DataT => ({
+  ...d,
+  apps: d.apps.map((a) => ({ name: a.name.replace(/[^\p{L}\p{N} .&'+:!-]/gu, "").trim().slice(0, 32) || "Unknown app", minutes: a.minutes })),
+});
+
+/* ---------------- free roast (Haiku) ---------------- */
+// Same fields as the client's Share type, parsed in this key order so the signature is stable.
+const ShareIn = z.object({
+  m: z.number().int().min(1).max(1440),
+  v: Vibe,
+  s: z.number().int().min(0).max(4294967295),
+  p: z.number().int().min(0).max(2000).nullable(),
+  a: z.array(z.tuple([z.number().int().min(0).max(10000), z.number().int().min(0).max(1440)])).max(3),
+});
+const RoastIn = z.object({
+  vibe: Vibe,
+  data: Data,
+  score: z.number().int().min(0).max(100),
+  avoid: z.array(z.string().max(300)).max(16).default([]),
+  share: ShareIn.optional(),
+});
+
+const RoastSchema = z.object({
+  headline: z.string().describe("Screenshot-worthy one-liner, max 90 chars, real number or app, stings in the first 5 words"),
+  tier: z.string().describe("2-4 word bio-worthy title tied to their top app or pattern"),
+  roasts: z.array(z.string()).describe("Exactly 5 escalating roast lines using their real numbers; the 5th is the twist/callback"),
+  callout: z.string().describe('One line starting "Send this to" naming the friend type to share with'),
+  challenge: z.string().describe("Concrete next-week target with a number, phrased as a dare, including their score to beat"),
+  teaser: z.string().describe("One curiosity-gap line about WHY, teasing the paid autopsy, from a real tension in the data"),
+});
+type RoastOut = z.infer<typeof RoastSchema>;
+
+const cut = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1).trimEnd() + "…" : s).trim();
+const tidy = (r: RoastOut): RoastOut => ({
+  headline: cut(r.headline, 120),
+  tier: cut(r.tier, 40),
+  roasts: r.roasts.map((x) => cut(x, 260)).filter(Boolean).slice(0, 6),
+  callout: cut(r.callout, 200),
+  challenge: cut(r.challenge, 220),
+  teaser: cut(r.teaser, 220),
+});
+
+function mockRoast(d: DataT, score: number): RoastOut {
+  const top = d.apps[0];
+  const h = (d.total_minutes / 60).toFixed(1);
+  const yr = Math.round((d.total_minutes * 365) / 1440);
+  return {
+    headline: top ? `${top.name} has seen more of you than your family has.` : `${h} hours a day. Your phone needs a day off.`,
+    tier: top ? `${top.name} Hostage` : "Professional Scroller",
+    roasts: [
+      `${h} hours a day. That's ${yr} full days a year you've donated to a glass rectangle.`,
+      top ? `${top.name} at ${top.minutes} minutes. You don't use it, you live there and pay rent in attention.` : "Your app list is a cry for help with icons.",
+      d.pickups ? `${d.pickups} pickups. You check your phone like it owes you money.` : "We'd count your pickups but even we got tired.",
+      "You opened a 'productive' app this week. For 4 minutes. The streak survived. You didn't.",
+      `Score ${score}. Honestly? Impressive commitment. Wrong thing, but impressive.`,
+    ],
+    callout: `Send this to the friend who says "I barely use my phone" with ${top?.name ?? "it"} open right now.`,
+    challenge: `Cut ${top?.name ?? "your top app"} by 30 minutes a day this week and come back. Your score to beat: ${score}.`,
+    teaser: "Your top app and your pickups are two different problems. Only one is the real reason. 🔒",
+  };
+}
+
+const sameOrigin = (req: Request) => {
+  const o = req.headers.get("origin");
+  return !o || new URL(o).host === new URL(req.url).host;
+};
+
+async function signShare(secret: string, share: z.infer<typeof ShareIn>, headline: string, tier: string) {
+  return (await hmacHex(secret, `rms1|${JSON.stringify(share)}|${headline}|${tier}`)).slice(0, 32);
+}
+
+async function roast(req: Request, env: Env) {
+  if (!sameOrigin(req)) return json({ error: "Forbidden" }, 403);
+  if (env.ROAST_LIMIT) {
+    const ip = req.headers.get("cf-connecting-ip") ?? "anon";
+    if (!(await env.ROAST_LIMIT.limit({ key: ip })).success) return json({ error: "Slow down" }, 429);
+  }
+  const parsed = RoastIn.safeParse(await req.json().catch(() => null));
+  if (!parsed.success) return json({ error: "Bad input" }, 400);
+  const { vibe, score, avoid, share } = parsed.data;
+  const data = cleanData(parsed.data.data);
+
+  let out: RoastOut;
+  if (!env.ANTHROPIC_API_KEY) {
+    if (env.DEMO !== "1") return json({ error: "AI roast off" }, 503); // client uses the template engine
+    out = mockRoast(data, score);
+  } else {
+    const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY, maxRetries: 1, timeout: 20_000 });
+    const avoidTxt = avoid.length ? `\nAlready shown to this user, do NOT reuse these jokes, angles or openings:\n${avoid.map((a) => `- ${a.replace(/\s+/g, " ")}`).join("\n")}` : "";
+    try {
+      const res = await client.beta.messages.parse({
+        model: env.ROAST_MODEL || "claude-haiku-5-5",
+        max_tokens: 4000,
+        system: [{ type: "text", text: ROAST_SYSTEM, cache_control: { type: "ephemeral" } }],
+        output_config: { effort: "low", format: betaZodOutputFormat(RoastSchema) },
+        messages: [
+          {
+            role: "user",
+            content: `Voice: ${VOICE_HINT[vibe]}\nbrain_rot_score: ${score}\nScreen-time data:\n${JSON.stringify(data)}${avoidTxt}\n\nWrite the roast.`,
+          },
+        ],
+      });
+      if (res.stop_reason === "refusal" || !res.parsed_output || res.parsed_output.roasts.length < 3) return json({ error: "No roast" }, 502);
+      out = res.parsed_output;
+    } catch (e) {
+      if (e instanceof Anthropic.RateLimitError) return json({ error: "Busy" }, 503);
+      console.error(e instanceof Anthropic.APIError ? `anthropic ${e.status} ${e.message}` : e);
+      return json({ error: "Roast failed" }, 502);
+    }
+  }
+  out = tidy(out);
+  const sig = env.APP_SECRET && share ? await signShare(env.APP_SECRET, share, out.headline, out.tier) : null;
+  return json({ roast: out, sig });
+}
+
+const VerifyIn = z.object({ share: ShareIn, h: z.string().max(200), t: z.string().max(60), g: z.string().max(64) });
+async function verify(req: Request, env: Env) {
+  const parsed = VerifyIn.safeParse(await req.json().catch(() => null));
+  if (!parsed.success || !env.APP_SECRET) return json({ ok: false });
+  const { share, h, t, g } = parsed.data;
+  return json({ ok: safeEq(await signShare(env.APP_SECRET, share, h, t), g) });
+}
+
 /* ---------------- autopsy ---------------- */
 const Input = z.object({
-  vibe: z.enum(["savage", "desi", "therapist", "unhinged"]),
-  data: z.object({
-    total_minutes: z.number().int().min(1).max(1440),
-    pickups: z.number().int().min(0).max(3000).nullable(),
-    notifications: z.number().int().min(0).max(10000).nullable(),
-    apps: z.array(z.object({ name: z.string().max(40), minutes: z.number().int().min(0).max(1440) })).max(10),
-  }),
+  vibe: Vibe,
+  data: Data,
   payment: z.object({ order_id: z.string().max(64), payment_id: z.string().max(64), signature: z.string().max(128) }).optional(),
 });
 
@@ -106,7 +241,8 @@ const MOCK = {
 async function autopsy(req: Request, env: Env) {
   const parsed = Input.safeParse(await req.json().catch(() => null));
   if (!parsed.success) return json({ error: "Bad input" }, 400);
-  const { vibe, data, payment } = parsed.data;
+  const { vibe, payment } = parsed.data;
+  const data = cleanData(parsed.data.data);
 
   if (paymentsOn(env)) {
     if (!payment) return json({ error: "Payment required" }, 402);
@@ -151,6 +287,8 @@ export default {
     const { pathname } = new URL(req.url);
     if (pathname.startsWith("/api/")) {
       if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
+      if (pathname === "/api/roast") return roast(req, env);
+      if (pathname === "/api/verify") return verify(req, env);
       if (pathname === "/api/checkout") return checkout(req, env);
       if (pathname === "/api/autopsy") return autopsy(req, env);
       return json({ error: "Not found" }, 404);

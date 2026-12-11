@@ -1,5 +1,6 @@
-# Copy to .dev.vars for `npm run preview` (local). DEMO=1 skips payment.
+# Copy to .dev.vars for `npm run preview` (local). DEMO=1 skips payment and mocks AI if no key.
 DEMO=1
 ANTHROPIC_API_KEY=
+APP_SECRET=any-long-random-string
 RAZORPAY_KEY_ID=
 RAZORPAY_KEY_SECRET=

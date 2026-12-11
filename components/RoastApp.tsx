@@ -4,7 +4,8 @@ import type { Autopsy, Vibe } from "@/lib/schema";
 import { VIBES } from "@/lib/schema";
 import { preloadOcr, readScreenshot } from "@/lib/ocr";
 import { parseScreenTime, type Parsed } from "@/lib/parse";
-import { buildRoast, encodeShare, fromShare, toShare, type Roast } from "@/lib/roastEngine";
+import { buildRoast, encodeShare, fromShare, toShare, type Roast, type Share } from "@/lib/roastEngine";
+import { fetchAiRoast, type AiResult } from "@/lib/aiRoast";
 import { renderCard } from "@/lib/card";
 import { scoreColor, scoreLabel } from "@/lib/rank";
 import { ScoreDial } from "./ScoreDial";
@@ -55,18 +56,50 @@ export function RoastApp() {
   const [paying, setPaying] = useState(false);
   const [currency, setCurrency] = useState<"INR" | "USD">("INR");
   const [cardUrl, setCardUrl] = useState<string | null>(null);
+  // AI roasts (Claude Haiku via the Worker), cached per vibe + re-roast seed. "fail" → template engine.
+  const [ai, setAi] = useState<Record<string, AiResult | "loading" | "fail">>({});
+  const aiOff = useRef(false);
   const input = useRef<HTMLInputElement>(null);
+  const aiKey = `${vibe}:${seed}`;
+  const aiCur = ai[aiKey];
+  const aiOk = aiCur && aiCur !== "loading" && aiCur !== "fail" ? aiCur : null;
 
-  // Full roast (on-screen) + canonical roast (what the share link rebuilds → card uses it so both always match)
-  const roast: Roast | null = useMemo(() => (parsed ? buildRoast(parsed, vibe, seed) : null), [parsed, vibe, seed]);
-  const share = useMemo(() => (parsed ? toShare(parsed, vibe, seed) : null), [parsed, vibe, seed]);
+  // Template roast = score/stats/offenders always, and the full fallback if the AI is off or fails
+  const base: Roast | null = useMemo(() => (parsed ? buildRoast(parsed, vibe, seed) : null), [parsed, vibe, seed]);
+  const roast: Roast | null = useMemo(
+    () => (base && aiOk ? { ...base, headline: aiOk.roast.headline, tier: aiOk.roast.tier, roasts: aiOk.roast.roasts } : base),
+    [base, aiOk],
+  );
+  const share: Share | null = useMemo(() => {
+    if (!parsed) return null;
+    const sh = toShare(parsed, vibe, seed);
+    if (aiOk?.sig) sh.x = [aiOk.roast.headline, aiOk.roast.tier, aiOk.sig];
+    return sh;
+  }, [parsed, vibe, seed, aiOk]);
+  // Card = what the share link rebuilds, so the image and the link always match
   const canon: Roast | null = useMemo(() => {
     if (!share || !roast) return null;
     const f = fromShare(share);
     if (!f) return null;
     const c = buildRoast(f.parsed, f.vibe, f.seed);
-    return { ...c, topApps: c.topApps.length ? c.topApps : roast.topApps.slice(0, 3) };
-  }, [share, roast]);
+    const withAi = share.x ? { ...c, headline: share.x[0], tier: share.x[1] } : c;
+    return { ...withAi, topApps: c.topApps.length ? c.topApps : roast.topApps.slice(0, 3) };
+  }, [share, roast, aiOk]);
+
+  useEffect(() => {
+    if (phase !== "result" || !parsed || !base || ai[aiKey]) return;
+    if (aiOff.current) return setAi((m) => ({ ...m, [aiKey]: "fail" }));
+    setAi((m) => ({ ...m, [aiKey]: "loading" }));
+    // everything this user has already seen for this data → the model must not repeat it
+    const avoid = Object.values(ai).flatMap((v) => (v && v !== "loading" && v !== "fail" ? [v.roast.headline, ...v.roast.roasts] : []));
+    fetchAiRoast(parsed, vibe, base.score, avoid, toShare(parsed, vibe, seed))
+      .then((r) => setAi((m) => ({ ...m, [aiKey]: r })))
+      .catch((e: Error & { off?: boolean }) => {
+        if (e.off) aiOff.current = true;
+        setAi((m) => ({ ...m, [aiKey]: "fail" }));
+      });
+  }, [phase, parsed, base, aiKey, ai, vibe, seed]);
+  const cooking = aiCur === "loading" || (phase === "result" && aiCur === undefined && !aiOff.current);
 
   useEffect(() => {
     preloadOcr();
@@ -86,7 +119,7 @@ export function RoastApp() {
     return () => clearTimeout(t);
   }, [toast]);
   useEffect(() => {
-    if (!canon) return;
+    if (!canon || cooking) return;
     let url: string | null = null;
     let live = true;
     renderCard(canon, location.host).then((b) => {
@@ -98,7 +131,7 @@ export function RoastApp() {
       live = false;
       if (url) URL.revokeObjectURL(url);
     };
-  }, [canon]);
+  }, [canon, cooking]);
 
   function onFile(f?: File | null) {
     setErr(null);
@@ -135,7 +168,7 @@ export function RoastApp() {
 
   async function doShare() {
     if (!canon || !cardUrl) return;
-    const text = `My Brain Rot Score is ${canon.score}/100 💀 "${canon.headline}" — get roasted:`;
+    const text = `My Brain Rot Score is ${canon.score}/100 💀 "${canon.headline}" Beat that:`;
     try {
       const blob = await (await fetch(cardUrl)).blob();
       const f = new File([blob], "brain-rot-score.png", { type: "image/png" });
@@ -208,6 +241,8 @@ export function RoastApp() {
 
   function confirmApps(p: Parsed) {
     setParsed(p);
+    setAi({});
+    setCardUrl(null);
     setSeed((Math.random() * 2 ** 31) >>> 0);
     setAutopsy(null);
     setPhase("result");
@@ -303,7 +338,7 @@ export function RoastApp() {
             {VIBES[k].emoji} {VIBES[k].label}
           </button>
         ))}
-        <button className="chip" onClick={() => setSeed((x) => (x * 1103515245 + 12345) >>> 0)} style={{ background: "var(--lime)" }}>🎲 Re-roast</button>
+        <button className="chip" disabled={cooking} onClick={() => setSeed((x) => (x * 1103515245 + 12345) >>> 0)} style={{ background: "var(--lime)" }}>🎲 Re-roast</button>
         <button className="chip" onClick={() => { if (parsed) { setDraft({ p: parsed, failed: false }); setPhase("review"); } }}>✏️ Fix apps</button>
       </div>
       <div className="result-grid">
@@ -314,8 +349,8 @@ export function RoastApp() {
           <h2 className="display" style={{ fontSize: 40, marginTop: 16 }}>{roast.tier}</h2>
           <p className="mono" style={{ fontWeight: 700, marginTop: 8 }}>{roast.totalDaily} / day</p>
           <div style={{ display: "grid", gap: 10, marginTop: 22 }}>
-            <button className="btn ink" onClick={doShare} disabled={!cardUrl}>Share my shame 📤</button>
-            {cardUrl && (
+            <button className="btn ink" onClick={doShare} disabled={!cardUrl || cooking}>Share my shame 📤</button>
+            {cardUrl && !cooking && (
               <a className="btn ghost sm" href={cardUrl} download="brain-rot-score.png">Download card</a>
             )}
             <button className="btn ghost sm" onClick={reset}>Roast another</button>
@@ -323,7 +358,10 @@ export function RoastApp() {
         </aside>
 
         <div style={{ display: "grid", gap: 18 }}>
-          <div className="card headline-card"><span className="eyebrow" style={{ color: "var(--lime)" }}>The verdict</span><br /><br /><q>{roast.headline}</q></div>
+          <div className="card headline-card">
+            <span className="eyebrow" style={{ color: "var(--lime)" }}>The verdict</span><br /><br />
+            {cooking ? <span className="cooking">Writing your roast<i>.</i><i>.</i><i>.</i></span> : <q>{roast.headline}</q>}
+          </div>
 
           <div className="stat-strip">
             {roast.stats.map((st, i) => (
@@ -334,8 +372,9 @@ export function RoastApp() {
             ))}
           </div>
 
-          {roast.roasts.map((l, i) => (
-            <div key={`${seed}-${vibe}-${i}`} className="card roast-line" style={{ animationDelay: `${0.12 * i}s` }}>
+          {cooking && [0, 1, 2, 3, 4].map((i) => <div key={`sk${i}`} className="card roast-line skeleton" style={{ animationDelay: `${0.1 * i}s` }}><span className="n">{i + 1}</span><span /></div>)}
+          {!cooking && roast.roasts.map((l, i) => (
+            <div key={`${seed}-${vibe}-${i}-${aiOk ? "ai" : "t"}`} className="card roast-line" style={{ animationDelay: `${0.12 * i}s` }}>
               <span className="n" style={{ background: ["var(--lime)", "var(--yellow)", "var(--sky)", "var(--pink)", "var(--orange)"][i % 5] }}>{i + 1}</span>
               <span>{l}</span>
             </div>
@@ -354,6 +393,19 @@ export function RoastApp() {
             </div>
           )}
 
+          {aiOk && (
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(240px,1fr))", gap: 18 }}>
+              <div className="card" style={{ padding: 24, background: "var(--sky)" }}>
+                <span className="eyebrow">Next week&apos;s dare</span>
+                <p className="display" style={{ fontSize: 24, marginTop: 8, lineHeight: 1.1 }}>{aiOk.roast.challenge}</p>
+              </div>
+              <button className="card callout" onClick={doShare} disabled={!cardUrl}>
+                <span className="eyebrow">Tag them</span>
+                <p style={{ fontWeight: 700, fontSize: 19, marginTop: 8, lineHeight: 1.35 }}>{aiOk.roast.callout} 📤</p>
+              </button>
+            </div>
+          )}
+
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(240px,1fr))", gap: 18 }}>
             <div className="card" style={{ padding: 24, background: "var(--yellow)" }}>
               <span className="eyebrow">Per year that&apos;s</span>
@@ -369,6 +421,7 @@ export function RoastApp() {
             <div className="card paywall">
               <span className="chip" style={{ color: "var(--ink)", background: "var(--lime)" }}>🧠 Full Psychological Autopsy</span>
               <h3 className="display">That was the roast. <br />Want the diagnosis?</h3>
+              {aiOk && <p className="teaser">{aiOk.roast.teaser}</p>}
               <p style={{ fontWeight: 500, lineHeight: 1.5, maxWidth: 560 }}>Find out <i>why</i> you scroll: your archetype, dopamine map, avoidance pattern, personal triggers and a 7-day plan built from your actual apps.</p>
               <div className="blur-list" aria-hidden>
                 <div>Archetype: The ████████ ██████████</div>

@@ -66,7 +66,9 @@ export async function renderCard(r: Roast, site: string): Promise<Blob> {
 
   // tier
   let y = P + 420 + 100;
-  ctx.fillStyle = INK; ctx.font = `800 64px ${disp}`;
+  ctx.fillStyle = INK;
+  let ts = 64; // AI tiers vary in length: shrink to fit one line
+  do { ctx.font = `800 ${ts}px ${disp}`; } while (ctx.measureText(r.tier).width > W - 2 * P && (ts -= 4) > 32);
   ctx.fillText(r.tier, P, y);
 
   // headline
