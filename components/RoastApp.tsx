@@ -1,7 +1,11 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
-import type { Autopsy, Roast, Vibe } from "@/lib/schema";
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { Autopsy, Vibe } from "@/lib/schema";
 import { VIBES } from "@/lib/schema";
+import { preloadOcr, readScreenshot } from "@/lib/ocr";
+import { parseScreenTime, type Parsed } from "@/lib/parse";
+import { buildRoast, encodeShare, fromShare, toShare, type Roast } from "@/lib/roastEngine";
+import { renderCard } from "@/lib/card";
 import { scoreColor, scoreLabel } from "@/lib/rank";
 import { ScoreDial } from "./ScoreDial";
 
@@ -14,24 +18,13 @@ declare global {
 }
 
 const LOADING = [
-  "Reading your crimes…",
+  "Reading your crimes (on your phone, not our servers)…",
   "Counting your pickups. Oh no.",
   "Calculating hours lost to Reels…",
   "Consulting Sharma ji…",
   "Sharpening the roast…",
   "Measuring brain rot levels…",
 ];
-
-/** Downscale to ≤1568px long edge JPEG: faster upload, cheaper vision tokens. */
-async function prepImage(file: File): Promise<string> {
-  const bmp = await createImageBitmap(file);
-  const scale = Math.min(1, 1568 / Math.max(bmp.width, bmp.height));
-  const c = document.createElement("canvas");
-  c.width = Math.round(bmp.width * scale);
-  c.height = Math.round(bmp.height * scale);
-  c.getContext("2d")!.drawImage(bmp, 0, 0, c.width, c.height);
-  return c.toDataURL("image/jpeg", 0.85);
-}
 
 function loadRazorpay() {
   return new Promise<boolean>((res) => {
@@ -46,21 +39,35 @@ function loadRazorpay() {
 
 export function RoastApp() {
   const [phase, setPhase] = useState<Phase>("pick");
+  const [file, setFile] = useState<File | null>(null);
   const [img, setImg] = useState<string | null>(null);
   const [vibe, setVibe] = useState<Vibe>("savage");
   const [over, setOver] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  const [roast, setRoast] = useState<Roast | null>(null);
-  const [shareId, setShareId] = useState<string | null>(null);
-  const [demo, setDemo] = useState(false);
+  const [parsed, setParsed] = useState<Parsed | null>(null);
+  const [seed, setSeed] = useState(1);
+  const [progress, setProgress] = useState(0);
   const [msg, setMsg] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
   const [autopsy, setAutopsy] = useState<Autopsy | null>(null);
   const [paying, setPaying] = useState(false);
   const [currency, setCurrency] = useState<"INR" | "USD">("INR");
+  const [cardUrl, setCardUrl] = useState<string | null>(null);
   const input = useRef<HTMLInputElement>(null);
 
+  // Full roast (on-screen) + canonical roast (what the share link rebuilds → card uses it so both always match)
+  const roast: Roast | null = useMemo(() => (parsed ? buildRoast(parsed, vibe, seed) : null), [parsed, vibe, seed]);
+  const share = useMemo(() => (parsed ? toShare(parsed, vibe, seed) : null), [parsed, vibe, seed]);
+  const canon: Roast | null = useMemo(() => {
+    if (!share || !roast) return null;
+    const f = fromShare(share);
+    if (!f) return null;
+    const c = buildRoast(f.parsed, f.vibe, f.seed);
+    return { ...c, topApps: c.topApps.length ? c.topApps : roast.topApps.slice(0, 3) };
+  }, [share, roast]);
+
   useEffect(() => {
+    preloadOcr();
     try {
       if (!Intl.DateTimeFormat().resolvedOptions().timeZone.startsWith("Asia/Kolkata") && !navigator.language.endsWith("IN"))
         setCurrency("USD");
@@ -76,49 +83,64 @@ export function RoastApp() {
     const t = setTimeout(() => setToast(null), 2200);
     return () => clearTimeout(t);
   }, [toast]);
+  useEffect(() => {
+    if (!canon) return;
+    let url: string | null = null;
+    let live = true;
+    renderCard(canon, location.host).then((b) => {
+      if (!live) return;
+      url = URL.createObjectURL(b);
+      setCardUrl(url);
+    });
+    return () => {
+      live = false;
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [canon]);
 
-  async function onFile(f?: File | null) {
+  function onFile(f?: File | null) {
     setErr(null);
     if (!f) return;
-    if (!/^image\/(png|jpe?g|webp|heic|heif)$/.test(f.type)) return setErr("That's not an image. Even your uploads are confused.");
-    if (f.size > 20 * 1024 * 1024) return setErr("Max 20MB. What did you screenshot, a movie?");
-    try {
-      setImg(await prepImage(f));
-    } catch {
-      setErr("Couldn't read that image. Try a PNG or JPG screenshot.");
-    }
+    if (!/^image\//.test(f.type)) return setErr("That's not an image. Even your uploads are confused.");
+    if (f.size > 25 * 1024 * 1024) return setErr("Max 25MB. What did you screenshot, a movie?");
+    setFile(f);
+    setImg((old) => {
+      if (old) URL.revokeObjectURL(old);
+      return URL.createObjectURL(f);
+    });
   }
 
   async function doRoast() {
-    if (!img) return;
+    if (!file) return;
     setPhase("loading");
+    setProgress(0);
     setErr(null);
     try {
-      const r = await fetch("/api/roast", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ image: img, vibe }) });
-      const j = await r.json();
-      if (!r.ok) throw new Error(j.error || "Roast failed");
-      setRoast(j.roast);
-      setShareId(j.shareId);
-      setDemo(j.demo);
+      const text = await readScreenshot(file, setProgress);
+      const p = parseScreenTime(text);
+      if (location.search.includes("debug")) console.log("OCR_TEXT", JSON.stringify(text), "PARSED", JSON.stringify(p));
+      if (p.totalMinutes < 1 || (p.apps.length === 0 && p.totalMinutes < 5))
+        throw new Error("Couldn't find screen time in that image 🤨 Upload the screen that lists your apps with hours (light mode works best).");
+      setParsed(p);
+      setSeed((Math.random() * 2 ** 31) >>> 0);
       setAutopsy(null);
       setPhase("result");
       window.scrollTo({ top: 0, behavior: "smooth" });
     } catch (e) {
-      setErr((e as Error).message);
+      setErr((e as Error).message || "Couldn't read that screenshot. Try again.");
       setPhase("pick");
     }
   }
 
-  const shareUrl = shareId ? `${location.origin}/r/${shareId}` : "";
-  const cardUrl = shareId ? `/api/card?id=${encodeURIComponent(shareId)}` : "";
+  const shareUrl = share ? `${location.origin}/r#${encodeShare(share)}` : "";
 
-  async function share() {
-    if (!shareId || !roast) return;
-    const text = `My Brain Rot Score is ${roast.score}/100 💀 "${roast.headline}" — get roasted:`;
+  async function doShare() {
+    if (!canon || !cardUrl) return;
+    const text = `My Brain Rot Score is ${canon.score}/100 💀 "${canon.headline}" — get roasted:`;
     try {
       const blob = await (await fetch(cardUrl)).blob();
-      const file = new File([blob], "brain-rot-score.png", { type: "image/png" });
-      if (navigator.canShare?.({ files: [file] })) return await navigator.share({ files: [file], text, url: shareUrl });
+      const f = new File([blob], "brain-rot-score.png", { type: "image/png" });
+      if (navigator.canShare?.({ files: [f] })) return await navigator.share({ files: [f], text, url: shareUrl });
       if (navigator.share) return await navigator.share({ text, url: shareUrl });
     } catch (e) {
       if ((e as Error).name === "AbortError") return;
@@ -128,12 +150,20 @@ export function RoastApp() {
   }
 
   async function runAutopsy(payment?: { order_id: string; payment_id: string; signature: string }) {
+    if (!parsed) return;
+    // Only parsed numbers + app names leave the device — never the screenshot.
+    const data = {
+      total_minutes: parsed.totalMinutes,
+      pickups: parsed.pickups,
+      notifications: parsed.notifications,
+      apps: parsed.apps.map((a) => ({ name: a.name, minutes: a.minutes })),
+    };
     const r = await fetch("/api/autopsy", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ image: img, vibe, payment }),
+      body: JSON.stringify({ vibe, data, payment }),
     });
-    const j = await r.json();
+    const j = await r.json().catch(() => ({ error: "Autopsy service unavailable" }));
     if (!r.ok) throw new Error(j.error || "Autopsy failed");
     setAutopsy(j.autopsy);
     setTimeout(() => document.getElementById("autopsy")?.scrollIntoView({ behavior: "smooth" }), 50);
@@ -144,7 +174,7 @@ export function RoastApp() {
     setErr(null);
     try {
       const r = await fetch("/api/checkout", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ currency }) });
-      const o = await r.json();
+      const o = await r.json().catch(() => ({ error: "Payments unavailable right now" }));
       if (!r.ok) throw new Error(o.error || "Checkout failed");
       if (o.demo) {
         setToast("Demo mode: payment skipped");
@@ -179,10 +209,11 @@ export function RoastApp() {
 
   function reset() {
     setPhase("pick");
+    setFile(null);
     setImg(null);
-    setRoast(null);
-    setShareId(null);
+    setParsed(null);
     setAutopsy(null);
+    setCardUrl(null);
   }
 
   /* ---------------- PICK ---------------- */
@@ -213,7 +244,7 @@ export function RoastApp() {
             <div>
               <div className="big-ico">📱</div>
               <div className="display" style={{ fontSize: 34 }}>Tap or drop your screenshot</div>
-              <p style={{ marginTop: 8, fontWeight: 500 }}>PNG / JPG · never stored · roasted in ~10s</p>
+              <p style={{ marginTop: 8, fontWeight: 500 }}>Read on your phone · never uploaded · roasted in ~10s</p>
             </div>
           )}
         </div>
@@ -230,10 +261,10 @@ export function RoastApp() {
         </div>
 
         <div style={{ display: "flex", gap: 14, flexWrap: "wrap", alignItems: "center" }}>
-          <button className="btn pink" disabled={!img} onClick={doRoast} style={{ fontSize: 22, padding: "18px 34px" }}>
+          <button className="btn pink" disabled={!file} onClick={doRoast} style={{ fontSize: 22, padding: "18px 34px" }}>
             Roast me 🔥
           </button>
-          {img && <button className="btn ghost sm" onClick={() => setImg(null)}>Change screenshot</button>}
+          {img && <button className="btn ghost sm" onClick={() => { setImg(null); setFile(null); }}>Change screenshot</button>}
         </div>
         {err && <div className="err">{err}</div>}
       </div>
@@ -245,35 +276,34 @@ export function RoastApp() {
       <div className="loading">
         <div className="spinner" />
         <h2 className="display" style={{ fontSize: "clamp(36px,5vw,60px)" }}>{LOADING[msg]}</h2>
+        <div className="bar" style={{ maxWidth: 420, margin: "22px auto 0", height: 16 }}><i style={{ width: `${Math.round(progress * 100)}%`, background: "var(--pink)", transition: "width .3s" }} /></div>
         <p style={{ marginTop: 12, fontWeight: 600 }}>Don&apos;t open Instagram while you wait. We&apos;ll know.</p>
       </div>
     );
 
   /* ---------------- RESULT ---------------- */
   if (!roast) return null;
-  if (!roast.is_screen_time)
-    return (
-      <div style={{ maxWidth: 760, marginInline: "auto", textAlign: "center" }}>
-        <div style={{ fontSize: 80 }}>🤨</div>
-        <h1 className="display app-title">That&apos;s not screen time.</h1>
-        <div className="card headline-card" style={{ textAlign: "left", margin: "20px 0" }}><q>{roast.headline}</q></div>
-        <button className="btn pink" onClick={reset}>Upload the real one</button>
-      </div>
-    );
-
   return (
     <div>
-      {demo && <div className="chip" style={{ background: "var(--yellow)", marginBottom: 16 }}>Demo mode — add ANTHROPIC_API_KEY for real roasts</div>}
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 18, alignItems: "center" }}>
+        <span className="eyebrow" style={{ marginRight: 6 }}>Switch roaster:</span>
+        {(Object.keys(VIBES) as Vibe[]).map((k) => (
+          <button key={k} className="chip" aria-pressed={vibe === k} onClick={() => setVibe(k)} style={{ background: vibe === k ? "var(--yellow)" : "#fff" }}>
+            {VIBES[k].emoji} {VIBES[k].label}
+          </button>
+        ))}
+        <button className="chip" onClick={() => setSeed((x) => (x * 1103515245 + 12345) >>> 0)} style={{ background: "var(--lime)" }}>🎲 Re-roast</button>
+      </div>
       <div className="result-grid">
         <aside className="card score-card" style={{ background: scoreColor(roast.score) }}>
           <span className="eyebrow">Brain rot score</span>
           <ScoreDial score={roast.score} />
           <span className="chip" style={{ background: "var(--ink)", color: "var(--paper)" }}>{scoreLabel(roast.score)}</span>
           <h2 className="display" style={{ fontSize: 40, marginTop: 16 }}>{roast.tier}</h2>
-          <p className="mono" style={{ fontWeight: 700, marginTop: 8 }}>{roast.total_daily} / day</p>
+          <p className="mono" style={{ fontWeight: 700, marginTop: 8 }}>{roast.totalDaily} / day</p>
           <div style={{ display: "grid", gap: 10, marginTop: 22 }}>
-            <button className="btn ink" onClick={share}>Share my shame 📤</button>
-            {shareId && (
+            <button className="btn ink" onClick={doShare} disabled={!cardUrl}>Share my shame 📤</button>
+            {cardUrl && (
               <a className="btn ghost sm" href={cardUrl} download="brain-rot-score.png">Download card</a>
             )}
             <button className="btn ghost sm" onClick={reset}>Roast another</button>
@@ -284,16 +314,16 @@ export function RoastApp() {
           <div className="card headline-card"><span className="eyebrow" style={{ color: "var(--lime)" }}>The verdict</span><br /><br /><q>{roast.headline}</q></div>
 
           {roast.roasts.map((l, i) => (
-            <div key={i} className="card roast-line" style={{ animationDelay: `${0.15 * i}s` }}>
+            <div key={`${seed}-${vibe}-${i}`} className="card roast-line" style={{ animationDelay: `${0.12 * i}s` }}>
               <span className="n" style={{ background: ["var(--lime)", "var(--yellow)", "var(--sky)", "var(--pink)", "var(--orange)"][i % 5] }}>{i + 1}</span>
               <span>{l}</span>
             </div>
           ))}
 
-          {roast.top_apps.length > 0 && (
+          {roast.topApps.length > 0 && (
             <div className="card app-table">
               <div className="eyebrow" style={{ padding: "14px 24px 4px" }}>Top offenders</div>
-              {roast.top_apps.map((a) => (
+              {roast.topApps.map((a) => (
                 <div key={a.name} className="app-row">
                   <b>{a.name}</b>
                   <span className="t">{a.time}</span>

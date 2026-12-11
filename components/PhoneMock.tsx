@@ -12,7 +12,7 @@ export function PhoneMock() {
         😵 112 pickups/day
       </div>
       <div className="float-tag b card" style={{ padding: "14px 18px", background: "var(--pink)", color: "#fff", maxWidth: 230 }}>
-        <div className="eyebrow" style={{ fontSize: 11 }}>AI verdict</div>
+        <div className="eyebrow" style={{ fontSize: 11 }}>The verdict</div>
         <div className="display" style={{ fontSize: 22, lineHeight: 1.05, marginTop: 4 }}>“Your thumb has more cardio than you.”</div>
       </div>
       <div className="phone" aria-hidden>

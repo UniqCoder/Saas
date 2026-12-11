@@ -12,9 +12,10 @@ const VIBE_CARDS = [
 ];
 
 const FAQ = [
-  ["Do you store my screenshot?", "No. Your screenshot is sent to the AI, roasted, and thrown away. We don't save images. Share cards only contain your score, rank, headline and top 3 apps."],
+  ["Do you store my screenshot?", "Never. Your screenshot is read right on your phone and never uploaded anywhere. Share links only contain your score, minutes and top 3 app names."],
   ["Where do I find my screen time?", "iPhone: Settings → Screen Time → See All App & Website Activity. Android: Settings → Digital Wellbeing & parental controls. Screenshot the page that shows your apps."],
-  ["Is the Brain Rot Score scientific?", "Absolutely not. It's a vibes-based number calculated from your hours, pickups and how many of them were short-form video. The Full Autopsy uses real behavioural-psychology ideas, but it's still entertainment, not medical advice."],
+  ["Is the Brain Rot Score scientific?", "Absolutely not. It's a vibes-based number calculated from your hours, pickups and how many of them were short-form video. The Full Autopsy is written by AI using real behavioural-psychology ideas, but it's still entertainment, not medical advice."],
+  ["Is the roast AI?", "The free roast comes from our hand-written roast engine (hundreds of lines, 4 voices), so it's instant and private. The paid Full Psychological Autopsy is written by Claude AI, personalised to your apps — and even then only your app names and minutes are sent, never the image."],
   ["What's in the Full Psychological Autopsy?", "Your scrolling archetype, cause of death, dopamine map, avoidance patterns, social-comparison index, 3 personal triggers with fixes, a 7-day detox plan and what you could do with the time you get back."],
   ["Is it mean?", "It roasts your habits, never who you are. No jokes about looks, identity or mental health. Pick a softer style if you're fragile today."],
 ];
@@ -31,10 +32,10 @@ export default function Home() {
               <h1 className="display">
                 Your screen time is <span className="hl">embarrassing.</span>
                 <br />
-                <span className="pk">Let AI say it.</span>
+                <span className="pk">We’ll say it.</span>
               </h1>
               <p className="lead">
-                Upload a screenshot of your iPhone or Android screen time. Get roasted in 10 seconds, get your <b>Brain Rot Score</b>, and a card your friends will screenshot.
+                Upload a screenshot of your iPhone or Android screen time. Get roasted in 10 seconds, get your <b>Brain Rot Score</b>, and a card your friends will screenshot. Nothing gets uploaded.
               </p>
               <div className="hero-ctas">
                 <Link href="/roast" className="btn pink">Roast me — it&apos;s free 🔥</Link>
@@ -46,7 +47,7 @@ export default function Home() {
                     <span key={i} style={{ background: ["var(--lime)", "var(--pink)", "var(--yellow)", "var(--sky)"][i] }}>{e}</span>
                   ))}
                 </div>
-                <span>No signup. Screenshot never stored.</span>
+                <span>No signup. Screenshot never leaves your phone.</span>
               </div>
             </div>
             <PhoneMock />
@@ -69,7 +70,7 @@ export default function Home() {
           <div className="steps">
             {[
               { n: "01", t: "Screenshot", d: "Open Screen Time (iPhone) or Digital Wellbeing (Android). Screenshot the app list. Yes, the scary one.", bg: "var(--lime)" },
-              { n: "02", t: "Get roasted", d: "Pick a roast style. AI reads every app, every hour, every pickup — and turns it into violence.", bg: "var(--yellow)" },
+              { n: "02", t: "Get roasted", d: "Pick a roast style. We read every app, every hour, every pickup — right on your phone — and turn it into violence.", bg: "var(--yellow)" },
               { n: "03", t: "Share the damage", d: "Download your Brain Rot card. Post it. Tag the friend whose score is definitely worse.", bg: "var(--sky)" },
             ].map((s) => (
               <div key={s.n} className="card step" style={{ background: s.bg }}>

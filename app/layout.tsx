@@ -6,13 +6,18 @@ const display = Bricolage_Grotesque({ subsets: ["latin"], weight: ["600", "800"]
 const body = Space_Grotesk({ subsets: ["latin"], weight: ["400", "500", "600", "700"], variable: "--font-body" });
 const mono = JetBrains_Mono({ subsets: ["latin"], weight: ["500", "700"], variable: "--font-mono" });
 
-const site = process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3000";
+const site = process.env.NEXT_PUBLIC_SITE_URL || "https://roastmyscreentime.pages.dev";
 
 export const metadata: Metadata = {
   metadataBase: new URL(site),
   title: "Roast My Screen Time — get your Brain Rot Score",
-  description: "Upload your iPhone or Android screen time. AI roasts you savagely and gives you a Brain Rot Score with a shareable card.",
-  openGraph: { title: "Roast My Screen Time 🔥", description: "How rotted is your brain? Upload your screen time. Get destroyed.", type: "website" },
+  description: "Upload your iPhone or Android screen time. Get roasted savagely, get your Brain Rot Score and a shareable card. Your screenshot never leaves your phone.",
+  openGraph: {
+    title: "Roast My Screen Time 🔥",
+    description: "How rotted is your brain? Upload your screen time. Get destroyed.",
+    type: "website",
+    images: [{ url: "/og.png", width: 1200, height: 630 }],
+  },
   twitter: { card: "summary_large_image" },
 };
 export const viewport: Viewport = { themeColor: "#FFF6E9" };

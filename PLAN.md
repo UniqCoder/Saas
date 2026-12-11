@@ -24,23 +24,24 @@ Screenshot → roast (10s) → score card → share to IG story / WhatsApp / X �
 | Landing page (hero, how-it-works, styles, pricing, FAQ) | ✅ |
 | Upload (drag/drop, client-side downscale to 1568px JPEG) | ✅ |
 | 4 roast styles: Savage, Desi Parent (Hinglish), Burnt-out Therapist, Gen Z Unhinged | ✅ |
-| Claude vision → structured JSON (score, tier, headline, 4 roasts, top apps, yearly equivalent, prescription) | ✅ |
-| "Not a screen-time screenshot" detection | ✅ |
+| On-device OCR + roast engine (score, tier, headline, roasts, top apps, yearly equivalent, prescription), free re-roast 🎲 and instant style switching | ✅ |
+| "Not a screen-time screenshot" detection (no durations found) | ✅ |
 | Animated score dial + result page | ✅ |
-| Share card PNG 1080×1350 (IG/WhatsApp) + OG 1200×630 (link previews) | ✅ |
-| Signed, stateless share links `/r/<payload>.<hmac>` — no DB, can't be forged | ✅ |
+| Share card PNG 1080×1350 drawn in-browser + static OG preview image | ✅ |
+| Stateless share links `/r#<payload>` — no DB, only numbers + known app IDs (no free text) | ✅ |
 | Native share sheet with image file (mobile), copy-link fallback | ✅ |
 | Paywall + Razorpay checkout (INR/USD auto-detected) + server-side signature verify | ✅ |
 | Full Psychological Autopsy (archetype, 5 sections, triggers→fixes, 7-day plan) | ✅ |
-| Demo mode (no API key → canned roast; no Razorpay in dev → free autopsy) | ✅ |
-| Privacy/Terms pages, rate limiting, magic-byte image validation, security headers | ✅ |
+| Local demo mode (`DEMO=1`: payment skipped, mock autopsy without API key) | ✅ |
+| Privacy/Terms pages, security headers, input validation in Worker | ✅ |
 
 ## F. v1.1 (week 2–3)
-- **Redis (Upstash)**: real rate limits across instances + one-time payment use (replace in-memory maps).
+- **Turn on KV** for one-time payment use (free tier).
+- **Edit detected apps** screen when OCR misreads something.
+- More roast lines per category (biggest lever on quality now that it's not AI).
 - **Analytics** (PostHog/Plausible): upload → roast → share → paid funnel.
 - **Story-format card 1080×1920** + "Compare with friend" card (2 scores side by side).
 - **Leaderboard by college/city** (opt-in) — massive for India campus virality.
-- **Cost switch**: free roasts on cheaper model if volume explodes (see M).
 
 ## G. v2 — retention (month 2)
 - **Weekly Roast Club ₹99/mo / $3.99**: login (email OTP), upload every Sunday, progress chart, "rot went down 12 points 👏", streaks, reminder push/email.
@@ -48,12 +49,12 @@ Screenshot → roast (10s) → score card → share to IG story / WhatsApp / X �
 - **Group roasts**: friend group uploads, ranked "Most Rotted" card.
 - iOS Shortcut that screenshots Screen Time weekly → auto-upload.
 
-## H. Tech stack
-- Next.js 15 (App Router) + TypeScript, plain CSS design system (no UI kit → unique look).
-- Claude API via `@anthropic-ai/sdk` — vision + structured outputs (zod), refusal fallback on.
-- `next/og` (Satori) for share cards.
-- Razorpay (orders + checkout.js + HMAC verify).
-- Deploy: Vercel (Hobby → Pro when traffic). Domain: `roastmyscreentime.app` / `.in`.
+## H. Tech stack (zero fixed cost)
+- Next.js 15 static export + TypeScript, plain CSS design system.
+- **Free tier runs 100% in the browser**: tesseract.js OCR (self-hosted), rule-based parser, hand-written roast engine, canvas share card. No server, no AI call, no database.
+- **Share links** carry the data in the URL hash (minutes + known app IDs + seed) → card rebuilt on the fly. No free text in links, so nobody can put offensive text on your domain.
+- **Cloudflare Worker** (free plan) serves the static site and 2 endpoints: `/api/checkout`, `/api/autopsy`. Claude (`@anthropic-ai/sdk`, structured outputs, refusal fallback) is called only after Razorpay signature verification.
+- Optional Cloudflare KV (free tier) for one-time payment use.
 
 ## I. Design system
 Cream paper `#FFF6E9`, ink `#111`, hot pink, acid lime, ultraviolet, tangerine, sky. Thick 3px ink borders, hard offset shadows (neo-brutalist), rotated stickers, grain overlay, Bricolage Grotesque display + Space Grotesk body + JetBrains Mono labels. Vibrant but restrained: one loud colour per block.
@@ -66,13 +67,13 @@ Cream paper `#FFF6E9`, ink `#111`, hot pink, acid lime, ultraviolet, tangerine, 
 | Weekly Roast Club | ₹99/mo / $3.99/mo (v2) | weekly roasts, tracking, streaks |
 | Creator pack | ₹499 (later) | bulk roasts for streamers, watermark-free cards |
 
-## K. Unit economics (estimate, verify after launch)
-Claude Opus 5.5 = $4 / $20 per M tokens.
-- Roast: ~2k input + ~1–1.5k output → **≈ $0.03–0.04 (~₹3)**.
-- Autopsy: ~2.5k input + ~4–6k output → **≈ $0.10–0.13 (~₹10)**.
-- ₹49 sale − Razorpay ~2.4% − GST (18% if registered) − ₹10 AI ≈ **₹28–30 margin**.
-- **Break-even**: each paid autopsy covers ~9 free roasts → need ≥ ~11% of roasters to pay… which won't happen (expect 1–3%).
-- ⇒ **Free roasts on Opus are the #1 cost risk at viral scale.** 10k roasts/day ≈ $350/day. Options (your call): set `ROAST_MODEL=claude-haiku-5-5` for free tier (~30× cheaper), keep Opus for paid autopsy; daily spend cap; "roast queue" when over budget.
+## K. Unit economics
+- Free roast: **₹0**, at any scale. 1 user or 1 million users costs the same: nothing.
+- Hosting: **₹0** (Cloudflare free: static assets unmetered; Worker 100k requests/day, only paid flows hit it).
+- Autopsy: Claude Opus 5.5 ($4 / $20 per M tokens), text-only input ~1k + ~4–6k output ≈ **$0.10 (~₹9)**.
+- ₹49 sale − Razorpay ~2.4% − ₹9 AI ≈ **₹38 margin** (minus GST once registered).
+- Fixed monthly cost: **₹0**. Only optional cost: custom domain ~₹800/yr.
+- Upgrade path if free roasts ever need AI quality: per-user daily cap + cheaper model. Not needed for launch.
 
 ## L. Go-to-market (first 30 days)
 1. **Day 0–3**: deploy, seed 30 roasts from friends, collect best roast cards.
@@ -89,17 +90,18 @@ North star: **cards shared / roast**. Track: upload rate, roast success %, share
 | Risk | Mitigation |
 |---|---|
 | Spike-and-die virality | Weekly Roast Club, group roasts, leaderboards; launch new "seasons" (exam season, New Year detox) |
-| AI cost explosion | model switch for free tier, per-IP limits, daily budget cap |
-| Offensive output / brand risk | prompt rules (habits only, no identity jokes), refusal fallback, signed cards (no forged text on your domain) |
-| Privacy (screenshots can show names/notifications) | never store images; only score/headline/app names in share link |
-| Payment replay | Razorpay signature verify + Redis one-time use (v1.1) |
+| AI cost explosion | gone: free tier has no AI; AI only runs on paid orders |
+| Offensive output / brand risk | hand-written roast library (habits only), share links carry no free text, autopsy prompt rules + refusal fallback |
+| Privacy (screenshots can show names/notifications) | screenshot never leaves the device; autopsy gets only app names + minutes |
+| Payment replay | Razorpay signature verify + KV one-time use |
 | Copycats | speed + Hinglish/desi niche + your Shorts channel = distribution moat |
 
 ## O. Legal
-Terms (entertainment, 13+, refunds), Privacy (DPDP Act 2023 / GDPR — no image storage), Razorpay KYC (individual/sole-prop OK), GST registration once revenue > ₹20L.
+Terms (entertainment, 13+, refunds), Privacy (DPDP Act 2023 / GDPR — images never uploaded), Razorpay KYC (individual/sole-prop OK), GST registration once revenue > ₹20L.
 
 ## P. Launch checklist
-- [ ] `ANTHROPIC_API_KEY`, `APP_SECRET`, `NEXT_PUBLIC_SITE_URL` on Vercel
+- [ ] `wrangler secret put` ANTHROPIC_API_KEY / RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET
+- [ ] Create PAYMENTS KV namespace
 - [ ] Razorpay live keys + test a ₹1 order
 - [ ] Domain + OG preview check (WhatsApp, X, iMessage)
 - [ ] Test 10 real screenshots (iOS light/dark, Android, Hindi UI)

@@ -1,0 +1,26 @@
+# One deploy = static site + paid API. `npm run deploy`
+name = "roast-my-screen-time"
+main = "worker/index.ts"
+compatibility_date = "2026-11-01"
+workers_dev = true
+
+[assets]
+directory = "./out"
+binding = "ASSETS"
+not_found_handling = "404-page"
+# Only /api/* wakes the Worker. Every other request is a free static-asset hit (doesn't count toward limits).
+run_worker_first = ["/api/*"]
+
+[vars]
+AUTOPSY_MODEL = "claude-opus-5-5"
+
+# Optional (recommended once you sell): blocks reusing one payment for many autopsies.
+#   npx wrangler kv namespace create PAYMENTS   → paste the id below and uncomment
+# [[kv_namespaces]]
+# binding = "PAYMENTS"
+# id = "<your-kv-id>"
+
+# Secrets (never in this file):
+#   npx wrangler secret put ANTHROPIC_API_KEY
+#   npx wrangler secret put RAZORPAY_KEY_ID
+#   npx wrangler secret put RAZORPAY_KEY_SECRET
