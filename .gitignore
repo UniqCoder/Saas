@@ -10,3 +10,4 @@ public/ocr
 .dev.vars
 .wrangler
 dist
+*.log
