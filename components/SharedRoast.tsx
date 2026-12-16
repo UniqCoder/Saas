@@ -1,6 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { track } from "@/lib/clientApi";
 import { renderCard } from "@/lib/card";
 import { scoreLabel } from "@/lib/rank";
 import { buildRoast, decodeShare, fromShare, type Roast } from "@/lib/roastEngine";
@@ -12,6 +13,7 @@ export function SharedRoast() {
   const [bad, setBad] = useState(false);
 
   useEffect(() => {
+    track("referral");
     const sh = decodeShare(location.hash.slice(1));
     const f = sh && fromShare(sh);
     if (!f) return setBad(true);

@@ -129,7 +129,7 @@ export default function Home() {
                 <li>7-day detox plan built from your apps</li>
               </ul>
               <Link href="/roast" className="btn" style={{ marginTop: "auto" }}>Get roasted, then unlock →</Link>
-              <span style={{ fontSize: 13, opacity: 0.85 }}>Weekly Roast Club (₹99/mo) — coming soon: auto-roast every Sunday + progress tracking.</span>
+              <Link href="/club" className="chip">Weekly Roast Club · ₹99/month</Link>
             </div>
           </div>
         </section>

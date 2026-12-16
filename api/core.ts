@@ -6,18 +6,17 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
+import { club, type ClubEnv } from "./club";
+import { community, countEvent } from "./community";
+import { json, paymentsOn, razorpay } from "./http";
+import { digest, storage, token, type RedisEnv } from "./store";
 import { ROAST_SYSTEM, VOICE_HINT } from "./roastPrompt";
 
-/** Minimal key-value store (Cloudflare KV or an in-memory Map on Node). */
-export interface Store {
-  get(key: string): Promise<string | null>;
-  put(key: string, value: string, opts?: { expirationTtl?: number }): Promise<void>;
-}
-
-export interface Env {
+export interface Env extends RedisEnv, ClubEnv {
   ANTHROPIC_API_KEY?: string;
   AUTOPSY_MODEL?: string;
   ROAST_MODEL?: string;
+  METRICS_SECRET?: string;
   APP_SECRET?: string; // signs AI headlines inside share links
   ALLOWED_ORIGINS?: string; // comma-separated, e.g. "https://roast.vercel.app" (frontend on another domain)
   RAZORPAY_KEY_ID?: string;
@@ -28,14 +27,9 @@ export interface Env {
 export interface Deps {
   /** returns false when this key is over its rate limit */
   limit?: (key: string) => Promise<boolean>;
-  /** one-time-use guard for payment ids */
-  payments?: Store;
 }
 
 const PRICES = { INR: 4900, USD: 199 } as const;
-
-const json = (data: unknown, status = 200) =>
-  new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
 
 const origins = (env: Env) => (env.ALLOWED_ORIGINS ?? "").split(",").map((o) => o.trim().replace(/\/$/, "")).filter(Boolean);
 /** true if the browser origin may call us: no Origin (curl/same-site), same host, or listed in ALLOWED_ORIGINS */
@@ -61,22 +55,6 @@ function safeEq(a: string, b: string) {
   for (let i = 0; i < a.length; i++) r |= a.charCodeAt(i) ^ b.charCodeAt(i);
   return r === 0;
 }
-const paymentsOn = (env: Env) => Boolean(env.RAZORPAY_KEY_ID && env.RAZORPAY_KEY_SECRET);
-
-async function checkout(req: Request, env: Env) {
-  const body = (await req.json().catch(() => ({}))) as { currency?: string };
-  const currency = body.currency === "USD" ? "USD" : "INR";
-  if (!paymentsOn(env)) return env.DEMO === "1" ? json({ demo: true, currency }) : json({ error: "Payments not configured" }, 503);
-  const res = await fetch("https://api.razorpay.com/v1/orders", {
-    method: "POST",
-    headers: { Authorization: "Basic " + btoa(`${env.RAZORPAY_KEY_ID}:${env.RAZORPAY_KEY_SECRET}`), "Content-Type": "application/json" },
-    body: JSON.stringify({ amount: PRICES[currency], currency, receipt: `autopsy_${Date.now()}`, notes: { product: "full_psychological_autopsy" } }),
-  });
-  if (!res.ok) return json({ error: "Could not start checkout" }, 502);
-  const o = (await res.json()) as { id: string; amount: number; currency: string };
-  return json({ orderId: o.id, amount: o.amount, currency: o.currency, keyId: env.RAZORPAY_KEY_ID });
-}
-
 /* ---------------- shared input ---------------- */
 const Vibe = z.enum(["savage", "desi", "therapist", "unhinged"]);
 const Data = z.object({
@@ -252,29 +230,94 @@ const MOCK = {
   final_verdict: "You're not broken, your feed is just very good at its job. Time to be better at yours.",
 };
 
-async function autopsy(req: Request, env: Env, deps: Deps) {
-  const parsed = Input.safeParse(await req.json().catch(() => null));
-  if (!parsed.success) return json({ error: "Bad input" }, 400);
-  const { vibe, payment } = parsed.data;
-  const data = cleanData(parsed.data.data);
+const REPORT_TTL = 90 * 86400;
+const Recovery = z.string().regex(/^[a-f0-9]{64}$/);
+const Checkout = Input.pick({ vibe: true, data: true }).extend({
+  currency: z.enum(["INR", "USD"]),
+  recovery: Recovery,
+});
+type Details = z.infer<typeof Checkout>;
+type Purchase = { orderId: string; currency: Details["currency"]; amount: number; input?: z.infer<typeof Input>; report?: z.infer<typeof AutopsySchema> };
 
-  if (paymentsOn(env)) {
-    if (!payment) return json({ error: "Payment required" }, 402);
-    const expected = await hmacHex(env.RAZORPAY_KEY_SECRET!, `${payment.order_id}|${payment.payment_id}`);
-    if (!safeEq(expected, payment.signature)) return json({ error: "Payment not verified" }, 402);
-    if (deps.payments) {
-      const key = `p:${payment.payment_id}`;
-      const used = Number((await deps.payments.get(key)) ?? 0);
-      if (used >= 3) return json({ error: "This payment was already used" }, 409);
-      await deps.payments.put(key, String(used + 1), { expirationTtl: 60 * 60 * 24 * 30 });
+async function checkout(req: Request, env: Env) {
+  const raw = await req.json().catch(() => null);
+  if (!paymentsOn(env)) return env.DEMO === "1" ? json({ demo: true }) : json({ error: "Payments not configured" }, 503);
+  const redis = storage(env);
+  if (!redis || !env.ANTHROPIC_API_KEY) return json({ error: "Paid reports are temporarily unavailable" }, 503);
+  const parsed = Checkout.safeParse(raw);
+  if (!parsed.success) return json({ error: "Bad input" }, 400);
+  const { recovery, currency, vibe, data } = parsed.data;
+  const key = "autopsy:{" + await digest(recovery) + "}";
+  const lock = key + ":checkout";
+  const owner = token();
+  if (!(await redis.takeLock(lock, owner, 30))) return json({ error: "Checkout is opening. Try again in a moment." }, 409);
+  try {
+    let purchase = await redis.get<Purchase>(key);
+    if (!purchase) {
+      const res = await razorpay(env, "orders", {
+        amount: PRICES[currency], currency, receipt: "autopsy_" + recovery.slice(0, 24),
+        notes: { product: "full_psychological_autopsy" },
+      });
+      if (!res.ok) return json({ error: "Could not start checkout" }, 502);
+      const order = await res.json() as { id: string };
+      purchase = { orderId: order.id, currency, amount: PRICES[currency], input: { vibe, data: cleanData(data) } };
+      await redis.set(key, purchase, REPORT_TTL);
     }
-  } else if (env.DEMO !== "1") {
-    return json({ error: "Payments not configured" }, 503);
+    const { orderId, amount } = purchase;
+    return json({ orderId, amount, currency: purchase.currency, keyId: env.RAZORPAY_KEY_ID });
+  } finally {
+    await redis.releaseLock(lock, owner).catch(() => {});
+  }
+}
+
+async function autopsy(req: Request, env: Env) {
+  const raw = await req.json().catch(() => null);
+  if (env.DEMO === "1" && !paymentsOn(env)) {
+    const demo = Input.safeParse(raw);
+    return demo.success ? generateAutopsy(demo.data.vibe, cleanData(demo.data.data), env) : json({ error: "Bad input" }, 400);
   }
 
+  const recovery = z.object({ recovery: Recovery }).safeParse(raw);
+  if (!recovery.success) return json({ error: "Recovery key required" }, 400);
+  const redis = storage(env);
+  if (!redis || !paymentsOn(env)) return json({ error: "Report recovery is temporarily unavailable" }, 503);
+  const key = "autopsy:{" + await digest(recovery.data.recovery) + "}";
+  const purchase = await redis.get<Purchase>(key);
+  if (!purchase) return json({ error: "Purchase not found" }, 404);
+  if (purchase.report) return json({ autopsy: purchase.report });
+
+  const lock = key + ":report";
+  const owner = token();
+  if (!(await redis.takeLock(lock, owner, 150))) return json({ pending: true }, 202);
+  try {
+    const latest = await redis.get<Purchase>(key);
+    if (latest?.report) return json({ autopsy: latest.report });
+    const res = await razorpay(env, "orders/" + encodeURIComponent(purchase.orderId) + "/payments");
+    if (!res.ok) return json({ error: "Payment verification is temporarily unavailable. Retry this purchase." }, 502);
+    const payments = await res.json() as { items: Array<{ status: string; amount: number; currency: string; amount_refunded?: number }> };
+    const captured = payments.items.some((p) =>
+      p.status === "captured" && p.amount === purchase.amount && p.currency === purchase.currency && !p.amount_refunded);
+    if (!captured) {
+      if (payments.items.some((p) => p.status === "authorized")) return json({ pending: true }, 202);
+      return json({ error: "Payment has not been captured yet.", order: { orderId: purchase.orderId, currency: purchase.currency, amount: purchase.amount, keyId: env.RAZORPAY_KEY_ID } }, 402);
+    }
+    if (!purchase.input) return json({ error: "Report input is unavailable" }, 500);
+    const generated = await generateAutopsy(purchase.input.vibe, purchase.input.data, env);
+    if (!generated.ok) return generated;
+    const { autopsy: report } = await generated.json() as { autopsy: z.infer<typeof AutopsySchema> };
+    const saved = await redis.finishLocked(lock, owner, key, { orderId: purchase.orderId, amount: purchase.amount, currency: purchase.currency, report }, REPORT_TTL);
+    if (!saved) return json({ pending: true }, 202);
+    await countEvent(redis, "report").catch(() => {});
+    return json({ autopsy: report });
+  } finally {
+    await redis.releaseLock(lock, owner).catch(() => {});
+  }
+}
+
+async function generateAutopsy(vibe: z.infer<typeof Vibe>, data: DataT, env: Env) {
   if (!env.ANTHROPIC_API_KEY) return env.DEMO === "1" ? json({ autopsy: MOCK, demo: true }) : json({ error: "AI not configured" }, 503);
 
-  const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY });
+  const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY, timeout: 105000, maxRetries: 0 });
   const model = env.AUTOPSY_MODEL || "claude-opus-5-5";
   const fallbackModels = new Set(["claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5", "claude-fable-5-2", "claude-fable-5-1"]);
   try {
@@ -313,16 +356,38 @@ export async function handleApi(req: Request, env: Env, deps: Deps = {}, ip = "a
     if (!allowed) return new Response(null, { status: 403 });
     const res = new Response(null, { status: 204 });
     res.headers.set("access-control-allow-methods", "POST, OPTIONS");
-    res.headers.set("access-control-allow-headers", "content-type");
+    res.headers.set("access-control-allow-headers", "content-type, authorization");
     res.headers.set("access-control-max-age", "86400");
     return cors(res);
   }
   if (!allowed) return json({ error: "Forbidden" }, 403);
   if (pathname === "/api/health") return cors(json({ ok: true, ai: Boolean(env.ANTHROPIC_API_KEY) }));
   if (req.method !== "POST") return cors(json({ error: "Method not allowed" }, 405));
-  if (pathname === "/api/roast") return cors(await roast(req, env, deps, ip));
-  if (pathname === "/api/verify") return cors(await verify(req, env));
-  if (pathname === "/api/checkout") return cors(await checkout(req, env));
-  if (pathname === "/api/autopsy") return cors(await autopsy(req, env, deps));
-  return cors(json({ error: "Not found" }, 404));
+  const path = pathname.slice(5);
+  const redis = storage(env);
+  try {
+    if (path === "roast") return cors(await roast(req, env, deps, ip));
+    if (path === "verify") return cors(await verify(req, env));
+    if (path === "checkout" || path === "autopsy") {
+      if (deps.limit && !(await deps.limit(path + ":" + ip))) return cors(json({ error: "Slow down" }, 429));
+      const response = path === "checkout" ? await checkout(req, env) : await autopsy(req, env);
+      if (redis && response.status >= 500) await countEvent(redis, "service_error").catch(() => {});
+      return cors(response);
+    }
+    if (path.startsWith("club-")) {
+      if (!redis) return cors(json({ error: "Weekly Roast Club is unavailable" }, 503));
+      if (path !== "club-reminders" && deps.limit && !(await deps.limit(path + ":" + ip))) return cors(json({ error: "Slow down" }, 429));
+      return cors(await club(path, req, redis, env));
+    }
+    if (["event", "metrics", "group", "leaderboard", "leaderboard-entry", "leaderboard-remove"].includes(path)) {
+      if (!redis) return cors(path === "event" ? json({ ok: true }) : json({ error: "This feature is temporarily unavailable" }, 503));
+      if (path !== "metrics" && deps.limit && !(await deps.limit(path + ":" + ip))) return cors(json({ error: "Slow down" }, 429));
+      return cors(await community(path, req, redis, env.METRICS_SECRET));
+    }
+    return cors(json({ error: "Not found" }, 404));
+  } catch (error) {
+    console.error("API request failed", path, error instanceof Error ? error.name : "unknown");
+    if (redis) await countEvent(redis, "service_error").catch(() => {});
+    return cors(json({ error: "Service unavailable. Please retry." }, 503));
+  }
 }

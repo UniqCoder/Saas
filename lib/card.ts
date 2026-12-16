@@ -39,9 +39,10 @@ function pill(ctx: CanvasRenderingContext2D, x: number, y: number, text: string,
 }
 
 /** Draws the 1080×1350 share card entirely in the browser. */
-export async function renderCard(r: Roast, site: string): Promise<Blob> {
+export async function renderCard(r: Roast, site: string, format: "feed" | "story" = "feed"): Promise<Blob> {
   await document.fonts.ready;
-  const W = 1080, H = 1350, P = 72;
+  const W = 1080, H = format === "story" ? 1920 : 1350, P = 72;
+  const top = format === "story" ? 245 : P;
   const c = document.createElement("canvas");
   c.width = W; c.height = H;
   const ctx = c.getContext("2d")!;
@@ -54,18 +55,18 @@ export async function renderCard(r: Roast, site: string): Promise<Blob> {
 
   // score block
   const col = scoreColor(r.score);
-  box(ctx, P, P, W - 2 * P - 14, 420, 48, col);
+  box(ctx, P, top, W - 2 * P - 14, 420, 48, col);
   ctx.fillStyle = INK;
-  ctx.font = `800 30px ${disp}`; ctx.fillText("BRAIN ROT SCORE", P + 52, P + 82);
+  ctx.font = `800 30px ${disp}`; ctx.fillText("BRAIN ROT SCORE", P + 52, top + 82);
   ctx.font = `800 260px ${disp}`;
   const sw = ctx.measureText(String(r.score)).width;
-  ctx.fillText(String(r.score), P + 44, P + 300);
-  ctx.font = `800 56px ${disp}`; ctx.fillText("/100", P + 56 + sw, P + 300);
-  const w1 = pill(ctx, P + 52, P + 330, scoreLabel(r.score), INK, PAPER, 28);
-  pill(ctx, P + 52 + w1 + 14, P + 330, `${r.totalDaily} DAILY`, PAPER, INK, 28, true);
+  ctx.fillText(String(r.score), P + 44, top + 300);
+  ctx.font = `800 56px ${disp}`; ctx.fillText("/100", P + 56 + sw, top + 300);
+  const w1 = pill(ctx, P + 52, top + 330, scoreLabel(r.score), INK, PAPER, 28);
+  pill(ctx, P + 52 + w1 + 14, top + 330, `${r.totalDaily} DAILY`, PAPER, INK, 28, true);
 
   // tier
-  let y = P + 420 + 100;
+  let y = top + 420 + 100;
   ctx.fillStyle = INK;
   let ts = 64; // AI tiers vary in length: shrink to fit one line
   do { ctx.font = `800 ${ts}px ${disp}`; } while (ctx.measureText(r.tier).width > W - 2 * P && (ts -= 4) > 32);
@@ -98,11 +99,50 @@ export async function renderCard(r: Roast, site: string): Promise<Blob> {
   }
 
   // footer
-  ctx.fillStyle = INK; ctx.beginPath(); ctx.roundRect(P, H - P - 64, 400, 64, 16); ctx.fill();
-  ctx.fillStyle = "#C8FF3D"; ctx.font = `800 26px ${disp}`; ctx.fillText("ROAST MY SCREEN TIME", P + 22, H - P - 22);
+  const bottom = format === "story" ? H - 225 : H - P;
+  ctx.fillStyle = INK; ctx.beginPath(); ctx.roundRect(P, bottom - 64, 400, 64, 16); ctx.fill();
+  ctx.fillStyle = "#C8FF3D"; ctx.font = `800 26px ${disp}`; ctx.fillText("ROAST MY SCREEN TIME", P + 22, bottom - 22);
   ctx.fillStyle = INK; ctx.font = `800 26px ${disp}`;
   const ft = `get yours → ${site}`;
-  ctx.fillText(ft, W - P - ctx.measureText(ft).width, H - P - 22);
+  ctx.fillText(ft, W - P - ctx.measureText(ft).width, bottom - 22);
 
-  return new Promise((res) => c.toBlob((b) => res(b!), "image/png"));
+  return new Promise((resolve, reject) => c.toBlob((b) => b ? resolve(b) : reject(new Error("Could not render the card.")), "image/png"));
+}
+
+export async function renderComparison(scores: [number, number], names: [string, string]): Promise<Blob> {
+  await document.fonts.ready;
+  const canvas = document.createElement("canvas");
+  canvas.width = 1080;
+  canvas.height = 1350;
+  const ctx = canvas.getContext("2d")!;
+  const display = fam("--font-display");
+  ctx.fillStyle = PAPER;
+  ctx.fillRect(0, 0, 1080, 1350);
+  ctx.fillStyle = INK;
+  ctx.font = "800 70px " + display;
+  ctx.textAlign = "center";
+  ctx.fillText("BRAIN ROT SHOWDOWN", 540, 265, 936);
+  for (const [i, score] of scores.entries()) {
+    const x = 76 + i * 475;
+    box(ctx, x, 420, 450, 470, 36, scoreColor(score));
+    ctx.fillStyle = INK;
+    ctx.font = "800 50px " + display;
+    ctx.fillText(names[i], x + 225, 530, 380);
+    ctx.font = "800 180px " + display;
+    ctx.fillText(String(score), x + 225, 750);
+    ctx.font = "800 36px " + display;
+    ctx.fillText("/100", x + 225, 809);
+  }
+  ctx.font = "800 37px " + display;
+  ctx.fillText("ROAST MY SCREEN TIME", 540, 1120);
+  return new Promise((resolve, reject) => canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error("Could not render the comparison.")), "image/png"));
+}
+
+export function downloadCard(blob: Blob, name: string) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 15000);
 }

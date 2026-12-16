@@ -7,12 +7,12 @@ export default function Privacy() {
       <main className="wrap" style={{ maxWidth: 760, padding: "60px 0", lineHeight: 1.65, display: "grid", gap: 16, fontWeight: 500 }}>
         <h1 className="display" style={{ fontSize: 64 }}>Privacy</h1>
         <p><b>Screenshots:</b> read on your own device. They are never uploaded to us or anyone else.</p>
-        <p><b>Roast (free):</b> only the app names, minutes and pickup counts (after you review them) are sent to our AI provider (Anthropic) to write your roast. Not the image. We don&apos;t store it. Share links contain those numbers plus the roast headline, signed so nobody can fake one.</p>
-        <p><b>Full Psychological Autopsy (paid):</b> only the app names, minutes and pickup counts we detected are sent to our AI provider (Anthropic) to write your report. Not the image. We don&apos;t keep it.</p>
-        <p><b>Share links:</b> contain only your daily minutes, pickups and top 3 app names, encoded in the link itself. Anyone with the link can see them.</p>
-        <p><b>Payments:</b> handled by Razorpay. We never see your card details.</p>
-        <p><b>Analytics:</b> aggregate, cookie-less page analytics only.</p>
-        <p><b>Your rights (DPDP Act 2023 / GDPR):</b> since we store no personal data from roasts, there is nothing to delete; for payment records contact support.</p>
+        <p><b>Free roast:</b> Anthropic receives the reviewed app names, minutes and usage counts when AI roasts are enabled. The screenshot stays on your device.</p>
+        <p><b>Paid reports:</b> We keep the reviewed usage data until the report is generated, then replace it with the report. Purchase and report records expire after 90 days. Anyone with your private recovery link can open the report.</p>
+        <p><b>Share links:</b> Anyone with a roast link can see the included usage numbers, known apps and roast headline. Joining a scoreboard publishes your score under a generated alias. You can remove your entry from the browser that posted it.</p>
+        <p><b>Weekly Roast Club:</b> We store your email, subscription reference, scores, and reminder preference. Resend delivers sign-in codes and optional reminders. You can turn reminders off from the club dashboard.</p>
+        <p><b>Payments:</b> Razorpay and Stripe handle card and payment details. We keep payment references to deliver reports and check membership access.</p>
+        <p><b>Analytics:</b> We count product actions and service failures by day. These aggregate counts expire after 90 days.</p>
         <p>Do not upload screenshots containing other people&apos;s personal information.</p>
       </main>
       <Footer />

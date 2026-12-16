@@ -12,6 +12,7 @@ export function Nav() {
           <Link href="/#vibes">Roast styles</Link>
           <Link href="/#pricing">Pricing</Link>
           <Link href="/#faq">FAQ</Link>
+          <Link href="/club">Weekly Club</Link>
         </nav>
         <Link href="/roast" className="btn sm ink">Get roasted →</Link>
       </div>
@@ -27,6 +28,8 @@ export function Footer() {
         <Link href="/privacy">Privacy</Link>
         <Link href="/terms">Terms</Link>
         <Link href="/roast">Roast me</Link>
+        <Link href="/reports">Saved reports</Link>
+        <Link href="/club">Weekly Club</Link>
       </span>
     </footer>
   );
