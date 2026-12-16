@@ -1,17 +1,19 @@
 "use client";
 // Runs fully on the user's device. Assets are self-hosted in /public/ocr → no API, no CDN, no cost.
-import type { Worker } from "tesseract.js";
+import type { PSM, Worker } from "tesseract.js";
+import { fmt, parseScreenTime } from "./parse";
 
 let workerP: Promise<Worker> | null = null;
+let progress: ((value: number) => void) | undefined;
 
-function getWorker(onProgress?: (p: number) => void) {
+function getWorker() {
   if (!workerP) {
     workerP = import("tesseract.js").then(({ createWorker }) =>
       createWorker("eng", 1, {
         workerPath: "/ocr/worker.min.js",
         corePath: "/ocr",
         langPath: "/ocr",
-        logger: (m) => m.status === "recognizing text" && onProgress?.(m.progress),
+        logger: (m) => m.status === "recognizing text" && progress?.(m.progress),
       }),
     );
     workerP.catch(() => (workerP = null));
@@ -41,13 +43,33 @@ async function prep(file: Blob): Promise<HTMLCanvasElement> {
     sum += g;
   }
   const dark = sum / (d.length / 4) < 110;
-  if (dark) for (let i = 0; i < d.length; i += 4) d[i] = d[i + 1] = d[i + 2] = 255 - d[i];
+  for (let i = 0; i < d.length; i += 4) {
+    const gray = dark ? 255 - d[i] : d[i];
+    const contrast = (gray - 90) * (255 / 165);
+    d[i] = d[i + 1] = d[i + 2] = contrast;
+  }
+  bmp.close();
   ctx.putImageData(img, 0, 0);
   return c;
 }
 
 export async function readScreenshot(file: Blob, onProgress?: (p: number) => void): Promise<string> {
-  const [w, canvas] = await Promise.all([getWorker(onProgress), prep(file)]);
-  const { data } = await w.recognize(canvas);
-  return data.text;
+  const [worker, canvas] = await Promise.all([getWorker(), prep(file)]);
+  progress = onProgress;
+  try {
+    await worker.setParameters({ tessedit_pageseg_mode: "6" as PSM }); // uniform text block
+    const full = (await worker.recognize(canvas)).data.text;
+    const result = parseScreenTime(full);
+    if (result.explicitTotal) return full;
+
+    // Chart-heavy layouts can hide the large total in block mode.
+    await worker.setParameters({ tessedit_pageseg_mode: "11" as PSM }); // sparse text
+    const sparse = (await worker.recognize(canvas)).data.text;
+    const fallback = parseScreenTime(sparse);
+    if (!fallback.explicitTotal) return full;
+    if (fallback.weekly || fallback.apps.length >= result.apps.length) return sparse;
+    return "Daily total " + fmt(fallback.totalMinutes) + "\n" + full;
+  } finally {
+    progress = undefined;
+  }
 }

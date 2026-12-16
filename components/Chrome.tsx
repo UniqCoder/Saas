@@ -1,3 +1,4 @@
+import { FREE_BETA } from "@/lib/release";
 import Link from "next/link";
 
 export function Nav() {
@@ -10,8 +11,9 @@ export function Nav() {
         <nav className="nav-links">
           <Link href="/#how">How it works</Link>
           <Link href="/#vibes">Roast styles</Link>
-          <Link href="/#pricing">Pricing</Link>
+          {!FREE_BETA && <Link href="/#pricing">Pricing</Link>}
           <Link href="/#faq">FAQ</Link>
+          {!FREE_BETA && <Link href="/club">Weekly Club</Link>}
         </nav>
         <Link href="/roast" className="btn sm ink">Get roasted →</Link>
       </div>
@@ -27,6 +29,8 @@ export function Footer() {
         <Link href="/privacy">Privacy</Link>
         <Link href="/terms">Terms</Link>
         <Link href="/roast">Roast me</Link>
+        {!FREE_BETA && <Link href="/reports">Saved reports</Link>}
+        {!FREE_BETA && <Link href="/club">Weekly Club</Link>}
       </span>
     </footer>
   );

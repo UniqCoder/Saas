@@ -56,7 +56,9 @@ export function ReviewApps({
       <p style={{ fontSize: 18, fontWeight: 500, marginBottom: 26 }}>
         {failed
           ? "We couldn't read that screenshot clearly. Type your top apps below — or try a sharper screenshot."
-          : "Fix anything we misread. The more accurate the numbers, the more personal the roast."}
+          : initial.apps.length === 0
+            ? "We found your daily total. Add any apps you want included in the roast."
+            : "Fix anything we misread. The more accurate the numbers, the more personal the roast."}
         {initial.weekly && !failed && " We converted weekly totals to daily averages."}
       </p>
 

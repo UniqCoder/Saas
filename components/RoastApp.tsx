@@ -1,4 +1,5 @@
 "use client";
+import { FREE_BETA } from "@/lib/release";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Autopsy, Vibe } from "@/lib/schema";
 import { VIBES } from "@/lib/schema";
@@ -7,19 +8,14 @@ import { parseScreenTime, type Parsed } from "@/lib/parse";
 import { buildRoast, encodeShare, fromShare, toShare, type Roast, type Share } from "@/lib/roastEngine";
 import { fetchAiRoast, type AiResult } from "@/lib/aiRoast";
 import { API } from "@/lib/api";
-import { renderCard } from "@/lib/card";
+import { openCheckout, post, track, type CheckoutOrder } from "@/lib/clientApi";
+import { newReceipt, reportLink, saveReceipt, type Receipt } from "@/lib/purchases";
+import { downloadCard, renderCard } from "@/lib/card";
 import { scoreColor, scoreLabel } from "@/lib/rank";
 import { ScoreDial } from "./ScoreDial";
 import { ReviewApps } from "./ReviewApps";
 
 type Phase = "pick" | "loading" | "review" | "result";
-type RazorpayResp = { razorpay_order_id: string; razorpay_payment_id: string; razorpay_signature: string };
-declare global {
-  interface Window {
-    Razorpay?: new (o: Record<string, unknown>) => { open: () => void; on: (e: string, cb: (r: unknown) => void) => void };
-  }
-}
-
 const LOADING = [
   "Reading your crimes (on your phone, not our servers)…",
   "Counting your pickups. Oh no.",
@@ -28,17 +24,6 @@ const LOADING = [
   "Sharpening the roast…",
   "Measuring brain rot levels…",
 ];
-
-function loadRazorpay() {
-  return new Promise<boolean>((res) => {
-    if (window.Razorpay) return res(true);
-    const s = document.createElement("script");
-    s.src = "https://checkout.razorpay.com/v1/checkout.js";
-    s.onload = () => res(true);
-    s.onerror = () => res(false);
-    document.body.appendChild(s);
-  });
-}
 
 export function RoastApp() {
   const [phase, setPhase] = useState<Phase>("pick");
@@ -54,12 +39,16 @@ export function RoastApp() {
   const [msg, setMsg] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
   const [autopsy, setAutopsy] = useState<Autopsy | null>(null);
+  const [purchase, setPurchase] = useState<Receipt | null>(null);
   const [paying, setPaying] = useState(false);
   const [currency, setCurrency] = useState<"INR" | "USD">("INR");
   const [cardUrl, setCardUrl] = useState<string | null>(null);
+  useEffect(() => {
+    if (autopsy) document.getElementById("autopsy")?.scrollIntoView({ behavior: "smooth" });
+  }, [autopsy]);
   // AI roasts (Claude Haiku via the Worker), cached per vibe + re-roast seed. "fail" → template engine.
   const [ai, setAi] = useState<Record<string, AiResult | "loading" | "fail">>({});
-  const aiOff = useRef(false);
+  const aiOff = useRef(FREE_BETA);
   const input = useRef<HTMLInputElement>(null);
   const aiKey = `${vibe}:${seed}`;
   const aiCur = ai[aiKey];
@@ -88,7 +77,7 @@ export function RoastApp() {
   }, [share, roast, aiOk]);
 
   useEffect(() => {
-    if (phase !== "result" || !parsed || !base || ai[aiKey]) return;
+    if (FREE_BETA || phase !== "result" || !parsed || !base || ai[aiKey]) return;
     if (aiOff.current) return setAi((m) => ({ ...m, [aiKey]: "fail" }));
     setAi((m) => ({ ...m, [aiKey]: "loading" }));
     // everything this user has already seen for this data → the model must not repeat it
@@ -100,12 +89,12 @@ export function RoastApp() {
         setAi((m) => ({ ...m, [aiKey]: "fail" }));
       });
   }, [phase, parsed, base, aiKey, ai, vibe, seed]);
-  const cooking = aiCur === "loading" || (phase === "result" && aiCur === undefined && !aiOff.current);
+  const cooking = !FREE_BETA && (aiCur === "loading" || (phase === "result" && aiCur === undefined && !aiOff.current));
 
   useEffect(() => {
     preloadOcr();
     // wake a sleeping backend (Render free tier) while the user picks a screenshot
-    if (API) fetch(`${API}/api/health`).catch(() => {});
+    if (!FREE_BETA && API) fetch(`${API}/api/health`).catch(() => {});
     try {
       if (!Intl.DateTimeFormat().resolvedOptions().timeZone.startsWith("Asia/Kolkata") && !navigator.language.endsWith("IN"))
         setCurrency("USD");
@@ -141,6 +130,7 @@ export function RoastApp() {
     if (!f) return;
     if (!/^image\//.test(f.type)) return setErr("That's not an image. Even your uploads are confused.");
     if (f.size > 25 * 1024 * 1024) return setErr("Max 25MB. What did you screenshot, a movie?");
+    track("upload");
     setFile(f);
     setImg((old) => {
       if (old) URL.revokeObjectURL(old);
@@ -159,15 +149,17 @@ export function RoastApp() {
       if (location.search.includes("debug")) console.log("OCR_TEXT", JSON.stringify(text), "PARSED", JSON.stringify(p));
       const failed = p.totalMinutes < 1 || (p.apps.length === 0 && p.totalMinutes < 5);
       setDraft({ p, failed });
+      track(failed ? "ocr_error" : "review");
       setPhase("review");
       window.scrollTo({ top: 0, behavior: "smooth" });
     } catch (e) {
       setErr((e as Error).message || "Couldn't read that screenshot. Try again.");
+      track("ocr_error");
       setPhase("pick");
     }
   }
 
-  const shareUrl = share ? `${location.origin}/r#${encodeShare(share)}` : "";
+  const shareUrl = share ? `${location.origin}${FREE_BETA ? "/r/" : "/r"}#${encodeShare(share)}` : "";
 
   async function doShare() {
     if (!canon || !cardUrl) return;
@@ -175,78 +167,80 @@ export function RoastApp() {
     try {
       const blob = await (await fetch(cardUrl)).blob();
       const f = new File([blob], "brain-rot-score.png", { type: "image/png" });
-      if (navigator.canShare?.({ files: [f] })) return await navigator.share({ files: [f], text, url: shareUrl });
-      if (navigator.share) return await navigator.share({ text, url: shareUrl });
+      if (navigator.canShare?.({ files: [f] })) {
+        await navigator.share({ files: [f], text, url: shareUrl });
+        track("share");
+        return;
+      }
+      if (navigator.share) {
+        await navigator.share({ text, url: shareUrl });
+        track("share");
+        return;
+      }
     } catch (e) {
       if ((e as Error).name === "AbortError") return;
     }
     await navigator.clipboard.writeText(`${text} ${shareUrl}`);
+    track("share");
     setToast("Link copied. Go ruin your group chat.");
   }
 
-  async function runAutopsy(payment?: { order_id: string; payment_id: string; signature: string }) {
-    if (!parsed) return;
-    // Only parsed numbers + app names leave the device — never the screenshot.
+  async function unlock() {
+    if (FREE_BETA || !parsed) return;
+    setPaying(true);
+    setErr(null);
     const data = {
       total_minutes: parsed.totalMinutes,
       pickups: parsed.pickups,
       notifications: parsed.notifications,
-      apps: parsed.apps.map((a) => ({ name: a.name, minutes: a.minutes })),
+      apps: parsed.apps.slice(0, 10).map((a) => ({ name: a.name.slice(0, 40), minutes: a.minutes })),
     };
-    const r = await fetch(`${API}/api/autopsy`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ vibe, data, payment }),
-    });
-    const j = await r.json().catch(() => ({ error: "Autopsy service unavailable" }));
-    if (!r.ok) throw new Error(j.error || "Autopsy failed");
-    setAutopsy(j.autopsy);
-    setTimeout(() => document.getElementById("autopsy")?.scrollIntoView({ behavior: "smooth" }), 50);
-  }
-
-  async function unlock() {
-    setPaying(true);
-    setErr(null);
     try {
-      const r = await fetch(`${API}/api/checkout`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ currency }) });
-      const o = await r.json().catch(() => ({ error: "Payments unavailable right now" }));
-      if (!r.ok) throw new Error(o.error || "Checkout failed");
-      if (o.demo) {
-        setToast("Demo mode: payment skipped");
-        await runAutopsy();
+      let receipt = purchase ?? newReceipt();
+      if (!purchase) {
+        saveReceipt(receipt);
+        setPurchase(receipt);
+        track("checkout");
+      }
+      if (receipt.order) {
+        try {
+          const result = await post<{ autopsy?: Autopsy }>("autopsy", { recovery: receipt.recovery });
+          if (!result.autopsy) throw new Error("Your report is processing. Open Saved reports to check again.");
+          setAutopsy(result.autopsy);
+          return;
+        } catch (error) {
+          if ((error as { status?: number }).status !== 402) throw error;
+        }
+      }
+      const order = receipt.order ?? await post<CheckoutOrder & { demo?: true }>("checkout", { currency, vibe, data, recovery: receipt.recovery });
+      if ("demo" in order && order.demo) {
+        const result = await post<{ autopsy: Autopsy }>("autopsy", { vibe, data });
+        setAutopsy(result.autopsy);
         return;
       }
-      if (!(await loadRazorpay()) || !window.Razorpay) throw new Error("Payment widget blocked. Disable your adblocker?");
-      await new Promise<void>((resolve, reject) => {
-        const rz = new window.Razorpay!({
-          key: o.keyId,
-          order_id: o.orderId,
-          amount: o.amount,
-          currency: o.currency,
-          name: "Roast My Screen Time",
-          description: "Full Psychological Autopsy",
-          theme: { color: "#7B5CFF" },
-          handler: (resp: RazorpayResp) =>
-            runAutopsy({ order_id: resp.razorpay_order_id, payment_id: resp.razorpay_payment_id, signature: resp.razorpay_signature })
-              .then(resolve)
-              .catch(reject),
-          modal: { ondismiss: () => resolve() },
-        });
-        rz.on("payment.failed", () => reject(new Error("Payment failed. Your brain rot remains unexplained.")));
-        rz.open();
-      });
-    } catch (e) {
-      setErr((e as Error).message);
+      receipt = { ...receipt, order };
+      saveReceipt(receipt);
+      setPurchase(receipt);
+      if (await openCheckout({ key: order.keyId, order_id: order.orderId, amount: order.amount, currency: order.currency, name: "Roast My Screen Time" })) {
+        const result = await post<{ autopsy?: Autopsy }>("autopsy", { recovery: receipt.recovery });
+        if (!result.autopsy) throw new Error("Your report is processing. Open Saved reports to check again.");
+        setAutopsy(result.autopsy);
+      }
+    } catch (error) {
+      track("report_error");
+      setErr((error as Error).message);
     } finally {
       setPaying(false);
     }
   }
 
   function confirmApps(p: Parsed) {
+    track("roast");
     setParsed(p);
     setAi({});
     setCardUrl(null);
     setSeed((Math.random() * 2 ** 31) >>> 0);
+    setPurchase(null);
     setAutopsy(null);
     setPhase("result");
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -257,6 +251,7 @@ export function RoastApp() {
     setFile(null);
     setImg(null);
     setParsed(null);
+    setPurchase(null);
     setAutopsy(null);
     setCardUrl(null);
   }
@@ -267,6 +262,7 @@ export function RoastApp() {
       <div style={{ maxWidth: 900, marginInline: "auto" }}>
         <span className="eyebrow">Step 1 of 2</span>
         <h1 className="display app-title">Drop the evidence.</h1>
+        {!FREE_BETA && <a href="/reports" className="chip">Saved reports</a>}
         <p style={{ fontSize: 18, fontWeight: 500, marginBottom: 28, maxWidth: 620 }}>
           iPhone: <b>Settings → Screen Time → See All Activity</b>. Android: <b>Settings → Digital Wellbeing</b>. Screenshot the app list.
         </p>
@@ -356,6 +352,16 @@ export function RoastApp() {
             {cardUrl && !cooking && (
               <a className="btn ghost sm" href={cardUrl} download="brain-rot-score.png">Download card</a>
             )}
+            {canon && <button className="chip" disabled={cooking} onClick={async () => {
+              try {
+                downloadCard(await renderCard(canon, location.host, "story"), "brain-rot-story.png");
+                track("share");
+              } catch {
+                setToast("Could not download the story card. Try again.");
+              }
+            }}>Download story card</button>}
+            {share && <a className="chip" href={(FREE_BETA ? "/community/#roast=" : "/community#roast=") + encodeURIComponent(shareUrl)}>{FREE_BETA ? "Compare with a friend" : "Compare or join a board"}</a>}
+            {!FREE_BETA && parsed && <a className="chip" href={"/club#score=" + roast.score + "&minutes=" + parsed.totalMinutes}>Save weekly check-in</a>}
             <button className="btn ghost sm" onClick={reset}>Roast another</button>
           </div>
         </aside>
@@ -420,7 +426,7 @@ export function RoastApp() {
             </div>
           </div>
 
-          {!autopsy && (
+          {!FREE_BETA && !autopsy && (
             <div className="card paywall">
               <span className="chip" style={{ color: "var(--ink)", background: "var(--lime)" }}>🧠 Full Psychological Autopsy</span>
               <h3 className="display">That was the roast. <br />Want the diagnosis?</h3>
@@ -433,12 +439,13 @@ export function RoastApp() {
               </div>
               <div style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
                 <button className="btn" onClick={unlock} disabled={paying}>
-                  {paying ? "Dissecting…" : `Unlock for ${currency === "INR" ? "₹49" : "$1.99"} →`}
+                  {paying ? "Dissecting…" : purchase?.order ? "Resume this purchase" : `Unlock for ${currency === "INR" ? "₹49" : "$1.99"} →`}
                 </button>
                 <button className="chip" onClick={() => setCurrency(currency === "INR" ? "USD" : "INR")} style={{ color: "var(--ink)" }}>
                   Pay in {currency === "INR" ? "USD" : "INR"}
                 </button>
               </div>
+              {purchase && <a className="chip" href={reportLink(purchase)}>Open recovery link</a>}
               {err && <div className="err">{err}</div>}
             </div>
           )}
@@ -451,7 +458,7 @@ export function RoastApp() {
   );
 }
 
-function AutopsyView({ a }: { a: Autopsy }) {
+export function AutopsyView({ a }: { a: Autopsy }) {
   return (
     <div id="autopsy" style={{ display: "grid", gap: 18 }}>
       <div className="card" style={{ padding: 32, background: "var(--violet)", color: "#fff" }}>

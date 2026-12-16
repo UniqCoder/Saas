@@ -22,14 +22,8 @@ name = "ROAST_LIMIT"
 namespace_id = "1001"
 simple = { limit = 20, period = 60 }
 
-# Optional (recommended once you sell): blocks reusing one payment for many autopsies.
-#   npx wrangler kv namespace create PAYMENTS   → paste the id below and uncomment
-# [[kv_namespaces]]
-# binding = "PAYMENTS"
-# id = "<your-kv-id>"
+# Sunday reminders are due at 10:00 India time. The hourly trigger also retries delivery failures.
+[triggers]
+crons = ["30 * * * *"]
 
-# Secrets (never in this file):
-#   npx wrangler secret put ANTHROPIC_API_KEY
-#   npx wrangler secret put APP_SECRET        (any long random string: signs share-link headlines)
-#   npx wrangler secret put RAZORPAY_KEY_ID
-#   npx wrangler secret put RAZORPAY_KEY_SECRET
+# Set production configuration as secrets. See README.md for the full list.

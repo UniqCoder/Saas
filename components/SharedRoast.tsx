@@ -1,6 +1,8 @@
 "use client";
+import { FREE_BETA } from "@/lib/release";
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { track } from "@/lib/clientApi";
 import { renderCard } from "@/lib/card";
 import { scoreLabel } from "@/lib/rank";
 import { buildRoast, decodeShare, fromShare, type Roast } from "@/lib/roastEngine";
@@ -12,6 +14,7 @@ export function SharedRoast() {
   const [bad, setBad] = useState(false);
 
   useEffect(() => {
+    track("referral");
     const sh = decodeShare(location.hash.slice(1));
     const f = sh && fromShare(sh);
     if (!f) return setBad(true);
@@ -21,7 +24,7 @@ export function SharedRoast() {
     let url = "";
     let live = true;
     // AI headline is shown only if our Worker signed it; otherwise the template headline from the numbers
-    (signed ? verifyShare(sh) : Promise.resolve(false)).then(async (ok) => {
+    (!FREE_BETA && signed ? verifyShare(sh) : Promise.resolve(false)).then(async (ok) => {
       const r = ok && x ? { ...base, headline: x[0], tier: x[1] } : base;
       if (!live) return;
       setRoast(r);

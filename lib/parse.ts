@@ -5,14 +5,14 @@ export type Parsed = { totalMinutes: number; apps: ParsedApp[]; pickups: number 
 
 // "3h 12m", "3 hr, 12 min", "3 hours 12 minutes", "45m", "45 min", "1h", "2 hrs"
 const DUR =
-  /(?:(\d{1,3})\s*(?:h|hr|hrs|hour|hours)\b\.?,?\s*(?:(\d{1,2})\s*(?:m|min|mins|minute|minutes)\b)?|(\d{1,3})\s*(?:m|min|mins|minute|minutes)\b)/i;
+  /(?:(\d{1,3})\s*(?:hours?|hrs?|h)(?:\b|(?=\d))\.?,?\s*(?:(\d{1,2})\s*(?:minutes?|mins?|m)\b)?|(\d{1,3})\s*(?:minutes?|mins?|m)\b)/i;
 
 export function parseDuration(s: string): { minutes: number; index: number } | null {
   // OCR often reads "1h" as "lh" / "Ih" and "0" as "O"
   const fixed = s
-    .replace(/(^|\s)[lIiT|!\]](?=\s*(?:h|hr|hrs)\b)/g, "$11")
-    .replace(/(^|\s)[lIiT|!\]](\d)(?=\s*(?:h|hr|hrs|m|min)\b)/g, "$11$2")
-    .replace(/(\d)[oO]/g, "$10");
+    .replace(/(^|\s)[lIiT|!\]](?=\s*(?:h(?:r|rs)?)(?:\b|\d))/g, (_, prefix: string) => prefix + "1")
+    .replace(/(^|\s)[lIiT|!\]](\d)(?=\s*(?:h|hr|hrs|m|min)\b)/g, (_, prefix: string, number: string) => prefix + "1" + number)
+    .replace(/(\d)[oO]/g, (_, digit: string) => digit + "0");
   const m = DUR.exec(fixed);
   if (!m) return null;
   const minutes = m[3] ? +m[3] : +m[1] * 60 + (m[2] ? +m[2] : 0);
@@ -20,11 +20,11 @@ export function parseDuration(s: string): { minutes: number; index: number } | n
   return { minutes, index: m.index };
 }
 
-const TOTAL_HINT = /(daily average|daily avg|total|today|screen time|average)/i;
-const WEEK_HINT = /(week|weekly|last 7 days|this week)/i;
+const TOTAL_HINT = /\b(daily average|daily avg|total|today|screen time|digital wellbeing|average)\b/i;
+const WEEK_HINT = /\b(weekly|last 7 days|this week)\b/i;
 const NOISE = /^(screen time|daily average|most used|show (more|categories)|see all|today|yesterday|limits?|downtime|week|day|app activity|dashboard|digital wellbeing|updated.*|social|entertainment|productivity.*|games|other|information.*|creativity|utilities|education|reading.*|shopping.*|health.*|travel|total|average|[smtwf]|am|pm|\d+)$/i;
 
-export function parseScreenTime(text: string): Parsed {
+export function parseScreenTime(text: string): Parsed & { explicitTotal: boolean } {
   const lines = text.split("\n").map((l) => l.replace(/[•·>›»|]/g, " ").replace(/\s+/g, " ").trim()).filter(Boolean);
   const apps: ParsedApp[] = [];
   const loose: { minutes: number; hint: boolean }[] = [];
@@ -43,21 +43,26 @@ export function parseScreenTime(text: string): Parsed {
       if (n) pickups = +n[1];
     }
     const nt = /notifications?\D{0,12}(\d{1,4})/i.exec(line) ?? /(\d{1,4})\s*notifications?/i.exec(line);
-    if (nt) notifications = +nt[1];
+    if (nt) notifications = Number(nt[1]);
 
+    // Android shows a day-over-day difference just below the actual total.
+    if (/\b(?:less|more) than|\bcompared (?:with|to)|\bvs\.? yesterday/i.test(line)) continue;
     const d = parseDuration(line);
     if (!d) continue;
+    if (d.index === 0 && [...line.matchAll(new RegExp(DUR.source, "gi"))].length > 1) continue;
     let label = line.slice(0, d.index).replace(/[^A-Za-z0-9+&' ]/g, " ").replace(/\s+/g, " ").trim();
     // label on previous line (Android layout: name above time)
     if (label.length < 2 && i > 0 && !parseDuration(lines[i - 1])) label = lines[i - 1].replace(/[^A-Za-z0-9+&' ]/g, " ").trim();
-    const hint = TOTAL_HINT.test(line) || (i > 0 && TOTAL_HINT.test(lines[i - 1]) && label === lines[i - 1].trim());
+    const hint = TOTAL_HINT.test(line) || (d.index === 0 && i > 0 && TOTAL_HINT.test(lines[i - 1]));
     const known = label ? matchApp(label) : null;
     if (known) {
       if (!apps.some((a) => a.id === known.id)) apps.push({ name: known.name, id: known.id, cat: known.cat, minutes: d.minutes });
-    } else if (label && label.length >= 3 && !NOISE.test(label) && !hint && /[a-z]{3}/i.test(label) && label.split(" ").length <= 4) {
+    } else if (hint) {
+      loose.push({ minutes: d.minutes, hint: true });
+    } else if (label && label.length >= 3 && !NOISE.test(label) && /[a-z]{3}/i.test(label) && label.split(" ").length <= 4) {
       apps.push({ name: label.slice(0, 28), id: null, cat: "other", minutes: d.minutes });
     } else {
-      loose.push({ minutes: d.minutes, hint });
+      loose.push({ minutes: d.minutes, hint: false });
     }
   }
 
@@ -73,7 +78,7 @@ export function parseScreenTime(text: string): Parsed {
     apps.forEach((a) => (a.minutes = Math.round(a.minutes / 7)));
     if (pickups && pickups > 400) pickups = Math.round(pickups / 7);
   }
-  return { totalMinutes: total, apps: apps.slice(0, 8), pickups, notifications, weekly };
+  return { totalMinutes: total, apps: apps.slice(0, 8), pickups, notifications, weekly, explicitTotal: hinted.length > 0 };
 }
 
 export const fmt = (min: number) => {

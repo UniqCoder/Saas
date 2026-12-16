@@ -1,3 +1,4 @@
+import { FREE_BETA } from "@/lib/release";
 import Link from "next/link";
 import { Footer, Nav } from "@/components/Chrome";
 import { PhoneMock } from "@/components/PhoneMock";
@@ -102,7 +103,7 @@ export default function Home() {
 
         <section className="block wrap" id="pricing">
           <div className="sec-head">
-            <h2 className="display">The roast is free. <br />The truth costs ₹49.</h2>
+            <h2 className="display">{FREE_BETA ? "Try the free beta" : <>The roast is free. <br />The truth costs ₹49.</>}</h2>
           </div>
           <div className="pricing">
             <div className="card plan">
@@ -117,7 +118,7 @@ export default function Home() {
               </ul>
               <Link href="/roast" className="btn ghost" style={{ marginTop: "auto" }}>Roast me free</Link>
             </div>
-            <div className="card plan hot">
+            {!FREE_BETA && <div className="card plan hot">
               <span className="chip ribbon sticker" style={{ background: "var(--lime)", color: "var(--ink)" }}>🧠 most brutal</span>
               <span className="eyebrow">Full Psychological Autopsy</span>
               <div className="price">₹49 <small>/ $1.99 · one-time</small></div>
@@ -129,8 +130,8 @@ export default function Home() {
                 <li>7-day detox plan built from your apps</li>
               </ul>
               <Link href="/roast" className="btn" style={{ marginTop: "auto" }}>Get roasted, then unlock →</Link>
-              <span style={{ fontSize: 13, opacity: 0.85 }}>Weekly Roast Club (₹99/mo) — coming soon: auto-roast every Sunday + progress tracking.</span>
-            </div>
+              <Link href="/club" className="chip">Weekly Roast Club · ₹99/month</Link>
+            </div>}
           </div>
         </section>
 
@@ -139,10 +140,10 @@ export default function Home() {
             <h2 className="display">Questions from <br />the recently roasted.</h2>
           </div>
           <div className="faq">
-            {FAQ.map(([q, a]) => (
+            {FAQ.filter(([q]) => !FREE_BETA || !q.includes("Autopsy")).map(([q, a]) => (
               <details key={q} className="card">
                 <summary>{q}</summary>
-                <p>{a}</p>
+                <p>{FREE_BETA && q === "Is the roast AI?" ? "The free beta uses built-in jokes based on the screen-time data you review. The screenshot and your roast stay in your browser until you choose to share the result." : FREE_BETA && q === "Is the Brain Rot Score scientific?" ? "The score is for entertainment. It is based on screen-time totals, pickups, and app categories." : a}</p>
               </details>
             ))}
           </div>
