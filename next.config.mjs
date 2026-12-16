@@ -2,7 +2,7 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   output: "export",
-  trailingSlash: false,
+  trailingSlash: process.env.NEXT_PUBLIC_FREE_BETA === "1",
   images: { unoptimized: true },
   poweredByHeader: false,
 };

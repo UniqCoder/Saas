@@ -30,6 +30,10 @@ npm run preview                # full app incl. Worker (http://localhost:8787)
 ```
 Debug OCR: open `/roast?debug` and check the browser console for the raw text + parsed result.
 
+## Public free beta
+
+Run `npm run build:beta` and deploy the `out/` directory as a static site. Set `NEXT_PUBLIC_SITE_URL` to its public origin at build time. This build runs OCR, template roasts, scores, and sharing in the browser. Payments, club membership, public boards, hosted analytics, and AI API calls are disabled. The regular `npm run build` keeps configured backend features available.
+
 ## Deploy: Render (API) + Vercel (website)
 **1. Backend on Render**
 1. render.com → New → **Blueprint** → pick this repo + branch. It reads `render.yaml`.

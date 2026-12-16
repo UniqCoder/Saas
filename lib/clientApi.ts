@@ -1,3 +1,4 @@
+import { FREE_BETA } from "@/lib/release";
 import { API } from "./api";
 
 export async function post<T>(path: string, body: object): Promise<T> {
@@ -12,6 +13,7 @@ export async function post<T>(path: string, body: object): Promise<T> {
 }
 
 export function track(event: "upload" | "review" | "roast" | "share" | "checkout" | "ocr_error" | "report_error" | "referral") {
+  if (FREE_BETA) return;
   void post("event", { event }).catch(() => {});
 }
 

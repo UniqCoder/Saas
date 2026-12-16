@@ -12,7 +12,8 @@
     "build:server": "esbuild server/index.ts --bundle --platform=node --target=node20 --format=esm --outfile=dist/server.mjs --banner:js=\"import{createRequire}from'module';const require=createRequire(import.meta.url);\"",
     "start": "node dist/server.mjs",
     "dev:api": "npm run build:server && DEMO=1 APP_SECRET=dev ALLOWED_ORIGINS=http://localhost:3000 node dist/server.mjs",
-    "test:api": "node --test scripts/test-api.mjs"
+    "test:api": "node --test scripts/test-api.mjs",
+    "build:beta": "NEXT_PUBLIC_FREE_BETA=1 npm run build"
   },
   "repository": {
     "type": "git",

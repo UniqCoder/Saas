@@ -1,4 +1,5 @@
 "use client";
+import { FREE_BETA } from "@/lib/release";
 import { useEffect, useState } from "react";
 import { downloadCard, renderComparison } from "@/lib/card";
 import { newReceipt } from "@/lib/purchases";
@@ -80,7 +81,7 @@ export function Community() {
         })}>Download comparison card</button>
       </div>}
     </section>
-    <section className="card" style={{ padding: 22 }}>
+    {!FREE_BETA && <section className="card" style={{ padding: 22 }}>
       <h2 className="display">Leaderboards</h2>
       <p>Joining is optional. Boards show self-reported scores and generated aliases. College and city boards reset each Sunday UTC.</p>
       <label>Board <select className="chip" value={kind} onChange={(e) => { setKind(e.target.value as Board["kind"]); setEntries(undefined); setMe(""); }}>
@@ -110,7 +111,7 @@ export function Community() {
         })}>Remove my score</button>
       </div>
       {entries && (entries.length ? <ol>{entries.map((entry) => <li key={entry.id}>{entry.id === me ? "You" : "Player " + entry.id.slice(0, 6)} · {entry.score}/100</li>)}</ol> : <p>No scores yet.</p>)}
-    </section>
+    </section>}
     {status && <p role="status">{status}</p>}
   </>;
 }

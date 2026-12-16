@@ -1,4 +1,5 @@
 "use client";
+import { FREE_BETA } from "@/lib/release";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Autopsy, Vibe } from "@/lib/schema";
 import { VIBES } from "@/lib/schema";
@@ -47,7 +48,7 @@ export function RoastApp() {
   }, [autopsy]);
   // AI roasts (Claude Haiku via the Worker), cached per vibe + re-roast seed. "fail" → template engine.
   const [ai, setAi] = useState<Record<string, AiResult | "loading" | "fail">>({});
-  const aiOff = useRef(false);
+  const aiOff = useRef(FREE_BETA);
   const input = useRef<HTMLInputElement>(null);
   const aiKey = `${vibe}:${seed}`;
   const aiCur = ai[aiKey];
@@ -76,7 +77,7 @@ export function RoastApp() {
   }, [share, roast, aiOk]);
 
   useEffect(() => {
-    if (phase !== "result" || !parsed || !base || ai[aiKey]) return;
+    if (FREE_BETA || phase !== "result" || !parsed || !base || ai[aiKey]) return;
     if (aiOff.current) return setAi((m) => ({ ...m, [aiKey]: "fail" }));
     setAi((m) => ({ ...m, [aiKey]: "loading" }));
     // everything this user has already seen for this data → the model must not repeat it
@@ -88,12 +89,12 @@ export function RoastApp() {
         setAi((m) => ({ ...m, [aiKey]: "fail" }));
       });
   }, [phase, parsed, base, aiKey, ai, vibe, seed]);
-  const cooking = aiCur === "loading" || (phase === "result" && aiCur === undefined && !aiOff.current);
+  const cooking = !FREE_BETA && (aiCur === "loading" || (phase === "result" && aiCur === undefined && !aiOff.current));
 
   useEffect(() => {
     preloadOcr();
     // wake a sleeping backend (Render free tier) while the user picks a screenshot
-    if (API) fetch(`${API}/api/health`).catch(() => {});
+    if (!FREE_BETA && API) fetch(`${API}/api/health`).catch(() => {});
     try {
       if (!Intl.DateTimeFormat().resolvedOptions().timeZone.startsWith("Asia/Kolkata") && !navigator.language.endsWith("IN"))
         setCurrency("USD");
@@ -158,7 +159,7 @@ export function RoastApp() {
     }
   }
 
-  const shareUrl = share ? `${location.origin}/r#${encodeShare(share)}` : "";
+  const shareUrl = share ? `${location.origin}${FREE_BETA ? "/r/" : "/r"}#${encodeShare(share)}` : "";
 
   async function doShare() {
     if (!canon || !cardUrl) return;
@@ -185,7 +186,7 @@ export function RoastApp() {
   }
 
   async function unlock() {
-    if (!parsed) return;
+    if (FREE_BETA || !parsed) return;
     setPaying(true);
     setErr(null);
     const data = {
@@ -261,7 +262,7 @@ export function RoastApp() {
       <div style={{ maxWidth: 900, marginInline: "auto" }}>
         <span className="eyebrow">Step 1 of 2</span>
         <h1 className="display app-title">Drop the evidence.</h1>
-        <a href="/reports" className="chip">Saved reports</a>
+        {!FREE_BETA && <a href="/reports" className="chip">Saved reports</a>}
         <p style={{ fontSize: 18, fontWeight: 500, marginBottom: 28, maxWidth: 620 }}>
           iPhone: <b>Settings → Screen Time → See All Activity</b>. Android: <b>Settings → Digital Wellbeing</b>. Screenshot the app list.
         </p>
@@ -359,8 +360,8 @@ export function RoastApp() {
                 setToast("Could not download the story card. Try again.");
               }
             }}>Download story card</button>}
-            {share && <a className="chip" href={"/community#roast=" + encodeURIComponent(shareUrl)}>Compare or join a board</a>}
-            {parsed && <a className="chip" href={"/club#score=" + roast.score + "&minutes=" + parsed.totalMinutes}>Save weekly check-in</a>}
+            {share && <a className="chip" href={(FREE_BETA ? "/community/#roast=" : "/community#roast=") + encodeURIComponent(shareUrl)}>{FREE_BETA ? "Compare with a friend" : "Compare or join a board"}</a>}
+            {!FREE_BETA && parsed && <a className="chip" href={"/club#score=" + roast.score + "&minutes=" + parsed.totalMinutes}>Save weekly check-in</a>}
             <button className="btn ghost sm" onClick={reset}>Roast another</button>
           </div>
         </aside>
@@ -425,7 +426,7 @@ export function RoastApp() {
             </div>
           </div>
 
-          {!autopsy && (
+          {!FREE_BETA && !autopsy && (
             <div className="card paywall">
               <span className="chip" style={{ color: "var(--ink)", background: "var(--lime)" }}>🧠 Full Psychological Autopsy</span>
               <h3 className="display">That was the roast. <br />Want the diagnosis?</h3>
