@@ -101,6 +101,20 @@ try {
       globalThis.fetch = original;
     }
   });
+  const parserFile = join(scratch, "parse.cjs");
+  await build({ entryPoints: ["lib/parse.ts"], outfile: parserFile, bundle: true, platform: "node", format: "cjs" });
+  const { parseScreenTime } = (await import(pathToFileURL(parserFile))).default;
+  await test("OCR parser distinguishes daily totals from chart and day-over-day values", () => {
+    const samsung = parseScreenTime(["Digital Wellbeing", "Th34m", "1 h 36 m less than yesterday", "Instagram 38m"].join("\n"));
+    assert.equal(samsung.totalMinutes, 94);
+    assert.equal(samsung.apps[0].minutes, 38);
+    assert.equal(samsung.explicitTotal, true);
+    const ios = parseScreenTime(["Week Day", "Screen Time", "Today, 13 February", "4h 30m", "1h 32m 26m 17m", "Chrome 1h 26m"].join("\n"));
+    assert.equal(ios.totalMinutes, 270);
+    assert.equal(ios.weekly, false);
+    assert.equal(ios.apps[0].minutes, 86);
+    assert.equal(ios.explicitTotal, true);
+  });
 } finally {
   await rm(scratch, { recursive: true, force: true });
 }

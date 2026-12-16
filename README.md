@@ -23,7 +23,7 @@ The screenshot never leaves the user's device; Claude only gets app names + minu
 ## Run locally
 ```bash
 npm install                    # also copies OCR assets into public/ocr
-npm run test:api               # payment recovery regression with mocked providers
+npm run test:api               # payment recovery and OCR parser regression tests
 npm run dev                    # UI only (http://localhost:3000) — autopsy needs the Worker
 cp .dev.vars.example .dev.vars # DEMO=1 → payment skipped, mock roast + autopsy without API key
 npm run preview                # full app incl. Worker (http://localhost:8787)
